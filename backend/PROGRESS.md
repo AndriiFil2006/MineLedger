@@ -1,8 +1,8 @@
 # Server-authoritative student progress (Milestone 13B)
 
 Signed-in students can submit multiple-choice answers to the backend, which grades them, records
-them, and owns mastery, concept completion and XP. The Minecraft mod does not use any of this yet;
-its local practice, local XP and local Recharge are unchanged.
+them, and owns mastery, concept completion and XP. The Minecraft mod uses it for online assignments
+(`../minecraft-mod/ONLINE_ASSIGNMENTS.md`); its local practice, local XP and local Recharge are unchanged.
 
 ## 1. What the client may say, and what the server decides
 
@@ -77,6 +77,14 @@ updated progress.
 | 422 | Malformed request, a journal-entry question, a missing or malformed idempotency key, or a key reused for a different submission |
 
 Refused requests (4xx) record nothing and do not consume the idempotency key.
+
+### Curriculum revision
+
+`GET /assignments/{id}/questions` returns a `curriculum_revision` that changes whenever imported content
+does. A submission may send it back as `X-Curriculum-Revision`. If the content has changed since the
+questions were loaded, the answer is refused with 409 instead of being graded against different content.
+The check comes after the replay check, so an answer that was already recorded is still returned. The
+header is optional; the Minecraft client always sends it.
 
 ### Idempotency
 
@@ -191,30 +199,20 @@ What moving to Supabase will need:
 - `docker-compose.yml` and `docker/initdb/` are local conveniences only; nothing in the application
   depends on them. Tests need a database whose name ends in `_test`.
 
-## 6. What Minecraft integration will need
+## 6. Minecraft integration
 
-None of this is built. In rough order:
+Done in Milestone 13D: `../minecraft-mod/ONLINE_ASSIGNMENTS.md` describes the online assignment window,
+the pending-answer handling, and the manual test. In short, the client:
 
-1. **Sign-in: done in Milestone 13C** (`AUTHENTICATION.md`, section 6). `SignInManager.accessToken()`
-   supplies a valid token, renewing it when needed, for the requests below.
-2. **POST support in `BackendClient`**, which is GET-only today, with the bearer token and the
-   `Idempotency-Key` header, still off the render thread.
-3. **A pending-submission record.** The client must generate the key before sending, keep it with the
-   chosen option until the server answers, and retry with the same key after a timeout. A timeout
-   must never be treated as "not processed", and the answer must not be graded locally while a
-   submission is in doubt.
-4. **An online assignment screen** driven by server state: question content from
-   `GET /assignments/{id}/questions`, the next question chosen from `credited_question_ids` and
-   `attempted_question_ids`, feedback and progress bars from the submission response. Server content
-   must still never be converted into local mastery models, since it has no answer keys.
-5. **Separate XP displays.** Server XP is official; local XP stays local practice. There is no
-   migration of local progress to the server, and none should happen silently.
-6. **Offline behavior.** Decide what a signed-in student sees when the server is unreachable. Local
-   practice can continue, but it cannot earn official credit later.
-7. **Handling 409.** A locked concept or unavailable assignment means the client's view is stale; it
-   should reload progress rather than retry.
-8. **An API version signal.** `/meta` still reports `api_version` 1 because nothing existing changed.
-   The client will need a way to tell that a server supports submissions.
+- signs in (13C) and takes its access token from the signed-in account, renewing it once on a 401;
+- creates the idempotency key with the attempt, saves the pending answer before sending, and resends
+  with the same key until the server gives a definite answer, including after a restart;
+- treats a timeout as "outcome unknown", never as "not processed", and never grades an official
+  question locally;
+- reloads progress on a 409 instead of retrying;
+- shows server XP and local XP under separate labels and never adds them.
+
+`/meta` still reports `api_version` 1. A client finds out that a server lacks these endpoints from a 404.
 
 ## 7. Limitations
 

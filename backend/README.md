@@ -11,8 +11,9 @@ It does not use the grading endpoint yet.
   `POST /api/v1/questions/{id}/grade`, and (Milestone 13A) authentication with student/teacher roles:
   see [`AUTHENTICATION.md`](AUTHENTICATION.md). Milestone 13B adds authenticated, server-authoritative
   submissions, mastery, XP, Recharge and progress retrieval: see [`PROGRESS.md`](PROGRESS.md).
-- **Not in scope yet:** answer submission or server progress in the Minecraft mod (it can sign in, and
-  that is all: Milestone 13C), teacher access to student progress, sync of local progress, AI generation.
+- **Used by the Minecraft mod** for sign-in (13C) and for online assignments with server grading and
+  progress (13D).
+- **Not in scope yet:** teacher access to student progress, sync of local progress, AI generation.
 - **Stack:** Python 3.12 or 3.13 (verified on 3.13.0), FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic,
   psycopg 3, PyJWT, pytest, and PostgreSQL 17 in Docker. `requirements-lock.txt` records the exact versions that were tested.
 
@@ -129,7 +130,7 @@ The Java side of the grading parity check runs in the Minecraft build (`./gradle
 | `GET /api/v1/units/{id}` | Unit with ordered assignments (availability, `concept_ids`) |
 | `GET /api/v1/assignments/{id}` | Assignment with concepts (required correct answers, question count, `lesson_id`) |
 | `GET /api/v1/concepts/{id}` | Concept with ordered `question_ids` and its full lesson, or `null` |
-| `GET /api/v1/assignments/{id}/questions` | Multiple-choice questions in concept order, with options as `{id, text}`; `[]` for Coming Soon |
+| `GET /api/v1/assignments/{id}/questions` | Multiple-choice questions in concept order, with options as `{id, text}`; `[]` for Coming Soon. Also `curriculum_revision`, which a submission can send back as `X-Curriculum-Revision` |
 | `GET /api/v1/auth/config` | Public: `{enabled, issuer, audience, client_id}`, what the game needs to start a sign-in |
 | `GET /api/v1/users/me` | The signed-in caller's `{id, role, created_at}`. Needs a bearer access token |
 | `GET /api/v1/auth/student-check`, `GET /api/v1/auth/teacher-check` | The same body, for that role only (403 otherwise) |

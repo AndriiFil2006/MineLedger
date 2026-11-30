@@ -232,6 +232,8 @@ No password is ever typed into Minecraft.
 - Nothing is logged, and no token is in `config.json`, an error message or a `toString`.
 - Tokens travel only over https, or plain http to the same computer. With any other server address
   Sign In explains the problem and contacts nothing.
+- `session.json` records which MineLedger server address the sign-in was made with and is ignored for
+  any other, so changing `backend_url` never hands a remembered sign-in to a different server.
 - `session.json` is a plain file readable by anything running as the same OS user. Rotation, the
   absolute lifetime and revocation on Sign Out limit what a copy is worth.
 
@@ -297,9 +299,11 @@ has is the database URL.
 The public grader tells anyone the correct answer, which defeats official submissions. It therefore
 exists only where nobody but the developer can reach it. A development server that is put on a network
 by mistake answers nobody else, and a production server does not have the endpoint. Development mode's
-"this computer only" check looks at the connecting address and at proxy headers; a same-machine proxy
-that strips those headers would defeat it, so `MINELEDGER_ENV=production` is still required for any
-real deployment. TLS is not handled by the app: run production behind an HTTPS reverse proxy.
+"this computer only" check looks at the connecting address, at proxy headers, and at the `Host` header
+(which must name `127.0.0.1`, `localhost` or `[::1]`, so a tunnel or a web page that rebinds its name to
+this computer is refused). A same-machine proxy that strips those headers and rewrites `Host` would
+still defeat it, so `MINELEDGER_ENV=production` is still required for any real deployment. Production
+also refuses to start with the development database password or with token algorithms it cannot use. TLS is not handled by the app: run production behind an HTTPS reverse proxy.
 
 ## 8. Manual test: sign in from Minecraft
 

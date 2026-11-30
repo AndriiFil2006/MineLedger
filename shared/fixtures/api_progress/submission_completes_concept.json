@@ -1,0 +1,56 @@
+{
+  "attempt_id": "00000000-0000-4000-8000-000000000000",
+  "mode": "graded",
+  "question_id": "inventory.books_discount",
+  "concept_id": "inventory.purchases_on_credit",
+  "assignment_id": "inventory_fundamentals",
+  "selected_option_id": "books.inventory_payable",
+  "status": "correct",
+  "correct": true,
+  "valid": true,
+  "feedback": "10 x 9 = 90 emeralds before the trade discount; 90 - 10 = 80 owed. An immediate trade discount reduces inventory's purchase cost. Debit Inventory 80 and credit Accounts Payable 80. This is a purchase, not a sale or a cash payment.",
+  "credit_earned": true,
+  "concept_completed": true,
+  "xp_awarded": 20,
+  "replayed": false,
+  "submitted_at": "2026-01-01T00:00:00Z",
+  "total_xp": 20,
+  "assignment": {
+    "assignment_id": "inventory_fundamentals",
+    "status": "in_progress",
+    "completed_concepts": 1,
+    "total_concepts": 2,
+    "xp_earned": 20,
+    "current_concept_id": "payables.cash_payments",
+    "concepts": [
+      {
+        "concept_id": "inventory.purchases_on_credit",
+        "correct_answers": 2,
+        "required_correct_answers": 2,
+        "completed": true,
+        "locked": false,
+        "xp_awarded": 20,
+        "completed_at": "2026-01-01T00:00:00Z",
+        "credited_question_ids": [
+          "inventory.shovels",
+          "inventory.books_discount"
+        ],
+        "attempted_question_ids": [
+          "inventory.shovels",
+          "inventory.books_discount"
+        ]
+      },
+      {
+        "concept_id": "payables.cash_payments",
+        "correct_answers": 0,
+        "required_correct_answers": 2,
+        "completed": false,
+        "locked": false,
+        "xp_awarded": 0,
+        "completed_at": null,
+        "credited_question_ids": [],
+        "attempted_question_ids": []
+      }
+    ]
+  }
+}

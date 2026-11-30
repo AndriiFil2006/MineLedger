@@ -1,6 +1,7 @@
 package com.mineledger.backend.auth;
 
 import static org.junit.Assert.*;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import com.mineledger.backend.auth.RefreshTokenStore.Stored;
 
 /** PKCE, the https rule, ID-token checks, the session file, and parsing of the server's account responses. */
 public class AuthBuildingBlocksTest {
+    private static final URI SERVER = URI.create("https://school.example");
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
     private static final long NOW = 1_800_000_000_000L;
 
@@ -105,14 +107,14 @@ public class AuthBuildingBlocksTest {
     @Test
     public void theSessionFileRoundTripsAndIsRemovedOnClear() throws Exception {
         Path game = folder.getRoot().toPath();
-        RefreshTokenStore store = RefreshTokenStore.file(game);
+        RefreshTokenStore store = RefreshTokenStore.file(game, SERVER);
         assertEquals(Optional.empty(), store.load());
 
         Stored stored = new Stored(FakeAuth.ISSUER, FakeAuth.CLIENT_ID, "refresh-1", Optional.of("Alex \"Lex\" Kim"));
         store.save(stored);
         Path file = game.resolve("mineledger").resolve("session.json");
         assertTrue(Files.isRegularFile(file));
-        assertEquals(Optional.of(stored), RefreshTokenStore.file(game).load());
+        assertEquals(Optional.of(stored), RefreshTokenStore.file(game, SERVER).load());
         assertFalse(Files.exists(file.resolveSibling("session.json.tmp")));
         assertFalse("It is not the settings file", Files.exists(file.resolveSibling("config.json")));
 
@@ -127,6 +129,28 @@ public class AuthBuildingBlocksTest {
     }
 
     @Test
+    public void aSessionMadeWithAnotherServerIsNotLoaded() throws Exception {
+        Path game = folder.getRoot().toPath();
+        Stored stored = new Stored(FakeAuth.ISSUER, FakeAuth.CLIENT_ID, "refresh-1", Optional.empty());
+        RefreshTokenStore.file(game, SERVER).save(stored);
+
+        for (String other : List.of("https://rogue.example", "http://school.example", "https://school.example:8443",
+                "https://school.example.rogue.example")) {
+            assertEquals(other, Optional.empty(), RefreshTokenStore.file(game, URI.create(other)).load());
+        }
+        // Only the scheme, host and port identify the server, and changing the address back restores the session.
+        for (String same : List.of("https://school.example", "https://SCHOOL.example:443/", "https://school.example/mineledger")) {
+            assertEquals(same, Optional.of(stored), RefreshTokenStore.file(game, URI.create(same)).load());
+        }
+
+        // A file written before the server was recorded cannot be tied to any server.
+        Path file = game.resolve("mineledger").resolve("session.json");
+        Files.writeString(file, "{\"version\":1,\"issuer\":\"" + FakeAuth.ISSUER + "\",\"client_id\":\"" + FakeAuth.CLIENT_ID
+                + "\",\"refresh_token\":\"refresh-1\"}", StandardCharsets.UTF_8);
+        assertEquals(Optional.empty(), RefreshTokenStore.file(game, SERVER).load());
+    }
+
+    @Test
     public void anUnreadableSessionFileIsTheSameAsNoSession() throws Exception {
         Path game = folder.getRoot().toPath();
         Path file = game.resolve("mineledger").resolve("session.json");
@@ -134,7 +158,7 @@ public class AuthBuildingBlocksTest {
         for (String content : List.of("", "not json", "[]", "{}", "{\"version\":2,\"issuer\":\"i\",\"client_id\":\"c\",\"refresh_token\":\"t\"}",
                 "{\"version\":1,\"issuer\":\"i\",\"client_id\":\"c\"}", "{\"version\":1,\"issuer\":\"i\",\"client_id\":\"c\",\"refresh_token\":\" \"}")) {
             Files.writeString(file, content, StandardCharsets.UTF_8);
-            assertEquals(content, Optional.empty(), RefreshTokenStore.file(game).load());
+            assertEquals(content, Optional.empty(), RefreshTokenStore.file(game, SERVER).load());
         }
         assertEquals(Optional.empty(), RefreshTokenStore.none().load());
     }

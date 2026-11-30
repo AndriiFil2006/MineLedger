@@ -135,12 +135,22 @@ class PublicQuestion(ApiModel):
 
 class AssignmentQuestions(ApiModel):
     assignment_id: str
+    curriculum_revision: str = Field(
+        description="Identifies the imported content these questions came from. Send it back as "
+        "X-Curriculum-Revision when submitting, so an answer is never graded against changed content."
+    )
     questions: list[PublicQuestion]
+
+
+# PostgreSQL text cannot hold a NUL character, so an ID containing one is malformed rather than merely unknown.
+NO_NUL = r"^[^\x00]*$"
 
 
 class GradeRequest(ApiModel):
     selected_option_id: str | None = Field(
         default=None,
+        max_length=200,
+        pattern=NO_NUL,
         description="The chosen option's stable ID. Missing, null or foreign IDs grade as invalid_option."
     )
 
@@ -177,6 +187,7 @@ class SubmissionRequest(ApiModel):
     selected_option_id: str | None = Field(
         default=None,
         max_length=200,
+        pattern=NO_NUL,
         description="The chosen option's stable ID. Missing, null or foreign IDs are recorded as invalid_option.",
     )
 

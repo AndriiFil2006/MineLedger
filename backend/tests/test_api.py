@@ -121,6 +121,7 @@ def test_assignment_questions_in_concept_order(client, bundled_json):
 
 def test_coming_soon_assignment_has_no_questions(client):
     body = client.get("/api/v1/assignments/accounting101.accruals/questions").json()
+    assert len(body.pop("curriculum_revision")) == 64
     assert body == {"assignment_id": "accounting101.accruals", "questions": []}
 
 
@@ -205,6 +206,17 @@ def test_missing_records_return_404(client, method, path, message):
     kwargs = {"json": {"selected_option_id": "x"}} if method == "post" else {}
     response = getattr(client, method)(path, **kwargs)
     assert response.status_code == 404 and response.json() == {"detail": message}
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/v1/courses/%00", "/api/v1/units/a%00b", "/api/v1/assignments/%00", "/api/v1/assignments/%00/questions", "/api/v1/concepts/%00"],
+)
+def test_an_id_the_database_cannot_hold_is_not_found_rather_than_a_server_error(client, path):
+    """PostgreSQL refuses a NUL character in text; an ID containing one simply does not exist."""
+    assert client.get(path).status_code == 404
+    assert client.post("/api/v1/questions/a%00b/grade", json={"selected_option_id": "x"}).status_code == 404
+    assert client.post("/api/v1/questions/inventory.shovels/grade", json={"selected_option_id": "a\x00b"}).status_code == 422
 
 
 def test_empty_database_serves_no_courses(clean_db):

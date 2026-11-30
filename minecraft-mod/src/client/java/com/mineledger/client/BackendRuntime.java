@@ -12,6 +12,11 @@ import com.mineledger.backend.auth.LoopbackCallbackServer;
 import com.mineledger.backend.auth.OidcHttpClient;
 import com.mineledger.backend.auth.RefreshTokenStore;
 import com.mineledger.backend.auth.SignInManager;
+import com.mineledger.backend.online.PendingSubmission;
+import com.mineledger.backend.online.ProgressApi;
+import com.mineledger.backend.online.ServerProgressView;
+import com.mineledger.backend.online.TokenSource;
+import java.util.concurrent.CompletableFuture;
 import com.mojang.blaze3d.Blaze3D;
 import net.minecraft.client.Minecraft;
 
@@ -26,6 +31,9 @@ public final class BackendRuntime {
     private static BackendClient client;
     private static SignInManager account;
     private static OidcHttpClient identityProvider;
+    private static TokenSource tokens;
+    private static PendingSubmission.Store pendingSubmissions;
+    private static ServerProgressView serverProgress;
 
     static void initialize(Path gameDirectory) {
         BackendConfig.Loaded loaded = BackendConfig.load(gameDirectory);
@@ -50,8 +58,16 @@ public final class BackendRuntime {
         account = new SignInManager(() -> {
             connection.api();
             return client;
-        }, identityProvider, new LoopbackCallbackServer(), Blaze3D::openUri, RefreshTokenStore.file(gameDirectory),
+        }, identityProvider, new LoopbackCallbackServer(), Blaze3D::openUri, RefreshTokenStore.file(gameDirectory, config.baseUrl()),
                 minecraft::execute, System::currentTimeMillis, AuthSettings.secure(config.baseUrl()));
+        // Authenticated requests take their token from the signed-in account and nowhere else.
+        tokens = new TokenSource() {
+            @Override public Optional<String> userId() { return account.account().map(signedIn -> signedIn.user().id()); }
+            @Override public CompletableFuture<String> accessToken() { return account.accessToken(); }
+            @Override public CompletableFuture<String> renewedAccessToken() { return account.renewedAccessToken(); }
+        };
+        pendingSubmissions = PendingSubmission.Store.files(gameDirectory);
+        serverProgress = new ServerProgressView(BackendRuntime::progressApi, connection::api, tokens, minecraft::execute);
         MineLedger.LOGGER.info("MineLedger connection preference: {} (server {})", config.mode().key(), config.baseUrl());
     }
 
@@ -65,6 +81,21 @@ public final class BackendRuntime {
 
     /** Who is signed in to the MineLedger server. Independent of the Minecraft profile and of local practice. */
     public static SignInManager account() { return account; }
+
+    /** The signed-in account as a source of access tokens for authenticated requests. */
+    public static TokenSource tokens() { return tokens; }
+
+    /** The server's submission and progress operations. Only reached from online screens, never in Offline Practice. */
+    public static ProgressApi progressApi() {
+        connection.api();
+        return client;
+    }
+
+    /** Answers whose outcome is not yet known, kept across screens and restarts. Holds no token. */
+    public static PendingSubmission.Store pendingSubmissions() { return pendingSubmissions; }
+
+    /** The signed-in student's official progress for the Progress tab. */
+    public static ServerProgressView serverProgress() { return serverProgress; }
 
     /** Present when the config file was invalid at startup and default settings are in effect. */
     public static Optional<String> configProblem() { return configProblem; }

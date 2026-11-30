@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mineledger.backend.CappedBody;
 import com.mineledger.backend.auth.AuthException.Kind;
 
 /**
@@ -121,7 +122,7 @@ public final class OidcHttpClient implements OidcProvider, AutoCloseable {
             if (!AuthSettings.secure(request.uri())) {
                 return CompletableFuture.failedFuture(new AuthException(Kind.NOT_AVAILABLE, "The sign-in service must use https."));
             }
-            exchange = http().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+            exchange = http().sendAsync(request, CappedBody.upTo(MAX_RESPONSE_BYTES));
         } catch (RuntimeException exception) {
             return CompletableFuture.failedFuture(AuthException.network(exception));
         }

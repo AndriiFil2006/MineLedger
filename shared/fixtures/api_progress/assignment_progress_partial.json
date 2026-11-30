@@ -1,0 +1,38 @@
+{
+  "assignment_id": "inventory_fundamentals",
+  "status": "in_progress",
+  "completed_concepts": 1,
+  "total_concepts": 2,
+  "xp_earned": 20,
+  "current_concept_id": "payables.cash_payments",
+  "concepts": [
+    {
+      "concept_id": "inventory.purchases_on_credit",
+      "correct_answers": 2,
+      "required_correct_answers": 2,
+      "completed": true,
+      "locked": false,
+      "xp_awarded": 20,
+      "completed_at": "2026-01-01T00:00:00Z",
+      "credited_question_ids": [
+        "inventory.shovels",
+        "inventory.books_discount"
+      ],
+      "attempted_question_ids": [
+        "inventory.shovels",
+        "inventory.books_discount"
+      ]
+    },
+    {
+      "concept_id": "payables.cash_payments",
+      "correct_answers": 0,
+      "required_correct_answers": 2,
+      "completed": false,
+      "locked": false,
+      "xp_awarded": 0,
+      "completed_at": null,
+      "credited_question_ids": [],
+      "attempted_question_ids": []
+    }
+  ]
+}

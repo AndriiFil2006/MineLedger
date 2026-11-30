@@ -6,6 +6,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 BUNDLED_CURRICULUM = (
     REPOSITORY_ROOT / "minecraft-mod" / "src" / "main" / "resources" / "data" / "mineledger" / "curriculum" / "accounting_101.json"
@@ -106,4 +109,12 @@ def production_problems(settings: Settings) -> list[str]:
             problems.append(f"{name} must be an https:// URL")
     if settings.database_url == DEFAULT_DATABASE_URL:
         problems.append("MINELEDGER_DATABASE_URL is the built-in development database and password")
+    else:
+        try:
+            password = make_url(settings.database_url).password
+        except ArgumentError:
+            problems.append("MINELEDGER_DATABASE_URL is not a valid database URL")
+        else:
+            if password == make_url(DEFAULT_DATABASE_URL).password:  # the same well-known password on another host
+                problems.append("MINELEDGER_DATABASE_URL uses the built-in development password")
     return problems

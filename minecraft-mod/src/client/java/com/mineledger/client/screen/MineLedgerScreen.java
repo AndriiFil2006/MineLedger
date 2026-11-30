@@ -11,6 +11,8 @@ import com.mineledger.backend.ConnectionManager.OfflineReason;
 import com.mineledger.backend.ConnectionManager.State;
 import com.mineledger.backend.RemoteCurriculumBrowser;
 import com.mineledger.backend.auth.SignInManager;
+import com.mineledger.backend.auth.AccountApi;
+import com.mineledger.backend.online.ServerProgressView;
 import net.minecraft.client.Minecraft;
 import com.mineledger.accounting.mastery.LearningSession;
 import com.mineledger.accounting.IntroJournalAssignment;
@@ -50,6 +52,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     private final Minecraft client = Minecraft.getInstance();
     private final ConnectionManager connection = BackendRuntime.connection();
     private final SignInManager account = BackendRuntime.account();
+    private final ServerProgressView serverProgress = BackendRuntime.serverProgress();
     /** Exists only while backend content is shown; local practice never goes through it. */
     private RemoteCurriculumBrowser remote;
     private boolean building;
@@ -83,7 +86,17 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         // After a successful reconnect, finish the load that failed when the connection dropped.
         if (connection.state() == State.ONLINE && !connection.checking() && remote != null && remote.canRetry()) remote.retry();
         accountOpened();
+        // The Progress tab may have been opened before the server could be asked; its own button is inactive.
+        if (selected == Section.PROGRESS && signedInOnline() && !connection.checking()
+                && (serverProgress.state() == ServerProgressView.State.EMPTY || serverProgress.state() == ServerProgressView.State.FAILED)) {
+            serverProgress.refresh();
+        }
         refresh();
+    }
+
+    /** The server refused the open online assignment's content as out of date: fetch it again when it is next opened. */
+    void discardOnlineAssignment() {
+        if (remote != null) remote.discardAssignment();
     }
 
     private void syncRemote() {
@@ -101,12 +114,25 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     }
 
     private final Runnable connectionListener = this::connectionChanged;
-    private final Runnable accountListener = this::refresh;
+    private final Runnable accountListener = this::accountChanged;
+    private final Runnable serverProgressListener = this::refresh;
+
+    /** Whether official server progress can be shown or earned right now: online, and signed in. */
+    private boolean signedInOnline() {
+        return connection.state() == State.ONLINE && account.state() == SignInManager.State.SIGNED_IN;
+    }
+
+    private void accountChanged() {
+        if (!signedInOnline()) serverProgress.clear(); // Never leave one student's progress on screen for the next.
+        else if (selected == Section.PROGRESS && serverProgress.state() == ServerProgressView.State.EMPTY) serverProgress.refresh();
+        refresh();
+    }
 
     @Override
     public void removed() {
         connection.removeListener(connectionListener);
         account.removeListener(accountListener);
+        serverProgress.removeListener(serverProgressListener);
         if (remote != null) remote.close(); // Late responses must not touch a screen that is gone.
         super.removed();
     }
@@ -117,6 +143,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         try {
             connection.addListener(connectionListener);
             account.addListener(accountListener);
+            serverProgress.addListener(serverProgressListener);
             syncRemote();
             build();
         } finally {
@@ -170,15 +197,17 @@ public final class MineLedgerScreen extends ScaledAppScreen {
             boolean lost = connection.state() == State.CONNECTION_LOST;
             if (lost) {
                 AssignmentRows.text(body, width, font, "Connection lost. " + problem()
-                        + "\nWhat you already opened is still shown. Nothing was submitted.");
+                        + "\nWhat you already opened is still shown. Answers cannot be sent until the connection is back.");
                 connectionActions(body);
             }
-            RemoteCourseBrowser.populate(body, width, font, remote, this::rebuildWidgets, lost, loadingNoticeShown);
+            RemoteCourseBrowser.populate(body, width, font, remote, this::rebuildWidgets, lost, loadingNoticeShown, onlineWork);
         } else if (content == Content.REMOTE) {
-            AssignmentRows.text(body, width, font, "You are online. Open the Courses tab to browse assignments and "
-                    + "preview their questions. Online assignments are view-only for now: they are not graded yet.\n\n"
-                    + "To answer questions, switch to offline practice. Offline practice earns local XP on this "
-                    + "computer only. It is not official coursework and is never sent to the server.");
+            AssignmentRows.text(body, width, font, "You are online. Open the Courses tab, choose an assignment and press "
+                    + "Start or Continue Assignment. " + (account.state() == SignInManager.State.SIGNED_IN
+                            ? "Your answers are graded by the MineLedger server and earn server XP."
+                            : "Sign in from Settings first: online assignments are graded for your account.")
+                    + "\n\nOffline practice is separate. It earns local XP on this computer only, is not official "
+                    + "coursework, and is never sent to the server.");
             connectionActions(body);
         } else if (selected == Section.COURSES) {
             offlineNotice(body, width);
@@ -229,6 +258,22 @@ public final class MineLedgerScreen extends ScaledAppScreen {
                 button -> minecraft.gui.setScreen(desktop))
                 .bounds(left + 16, top + panelHeight - 32, Math.min(160, panelWidth - 32), 20).build());
     }
+
+    private final RemoteCourseBrowser.OnlineWork onlineWork = new RemoteCourseBrowser.OnlineWork() {
+        @Override public java.util.Optional<String> unavailableBecause() {
+            if (account.state() != SignInManager.State.SIGNED_IN) {
+                return java.util.Optional.of("Sign in from Settings to answer this assignment. Online assignments are graded for your account.");
+            }
+            if (account.account().map(signedIn -> signedIn.user().role() != AccountApi.Role.STUDENT).orElse(true)) {
+                return java.util.Optional.of("Only student accounts answer assignments. This account is signed in as a teacher.");
+            }
+            return java.util.Optional.empty();
+        }
+
+        @Override public void start(com.mineledger.backend.RemoteCurriculumBrowser.AssignmentPreview assignment) {
+            minecraft.gui.setScreen(new OnlineAssignmentScreen(MineLedgerScreen.this, assignment, false));
+        }
+    };
 
     private String problem() {
         return connection.problem().map(Throwable::getMessage).orElse("");
@@ -349,10 +394,37 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         button.active = connection.preference() != mode;
     }
 
+    /** Official progress from the server, shown above local practice and never added to it. */
+    private String serverProgressMessage() {
+        if (!signedInOnline()) {
+            return connection.state() == State.ONLINE ? "Server progress (official)\nSign in from Settings to see it.\n\n" : "";
+        }
+        StringBuilder text = new StringBuilder("Server progress (official, from the MineLedger server)\n");
+        switch (serverProgress.state()) {
+            case EMPTY, LOADING -> text.append("Loading...\n");
+            case FAILED -> text.append("Could not be loaded: ").append(serverProgress.problem().orElse("")).append('\n');
+            case LOADED -> {
+                text.append(serverProgress.totalXp()).append(" server XP in total\n");
+                for (var entry : serverProgress.entries()) {
+                    var progress = entry.progress();
+                    text.append(entry.assignment().title()).append('\n').append(progress.completedConcepts()).append(" / ")
+                            .append(progress.totalConcepts()).append(" concepts completed; ").append(progress.xpEarned()).append(" server XP\n");
+                    for (var concept : entry.assignment().concepts()) {
+                        var mastery = progress.concept(concept.id()).orElseThrow();
+                        text.append(concept.title()).append(": ").append(mastery.correctAnswers()).append('/')
+                                .append(mastery.requiredCorrectAnswers()).append(mastery.completed() ? " (completed)" : "").append('\n');
+                    }
+                }
+                if (serverProgress.entries().isEmpty()) text.append("No assignments are available on the server yet.\n");
+            }
+        }
+        return text.append('\n').toString();
+    }
+
     private Component progressMessage(LearningSession session) {
         CourseProgress totals = new CourseProgress(session);
-        StringBuilder text = new StringBuilder("Offline practice progress (this computer only)\n"
-                + "Local XP is practice XP. It is not official coursework and is never sent to the server.\n\n");
+        StringBuilder text = new StringBuilder(serverProgressMessage() + "Offline practice progress (this computer only)\n"
+                + "Local XP is practice XP. It is not official coursework and is never sent to the server or added to server XP.\n\n");
         for (var course : Accounting101.CATALOG.courses()) {
             text.append(course.title()).append('\n').append(totals.course(course).assignmentsLabel()).append("\n\n");
         }
@@ -373,6 +445,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
 
     private void select(Section section) {
         selected = section;
+        if (section == Section.PROGRESS && signedInOnline()) serverProgress.refresh();
         rebuildWidgets();
     }
 

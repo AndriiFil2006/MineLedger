@@ -1,0 +1,4 @@
+# The backend fingerprints the curriculum file's raw bytes (content_sha256, and from it the
+# curriculum_revision recorded in shared/fixtures). Keep those bytes the same on every checkout,
+# whatever core.autocrlf says.
+minecraft-mod/src/main/resources/data/mineledger/curriculum/*.json text eol=lf

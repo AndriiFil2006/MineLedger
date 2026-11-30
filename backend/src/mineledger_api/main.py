@@ -14,12 +14,14 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from .api import health_router, router
+from .auth import TokenVerifier
 from .auth import router as auth_router
 from .config import ENVIRONMENTS, Settings, get_settings, production_problems
 from .progress_api import router as progress_router
 
 # "testclient" is the peer address Starlette's in-process TestClient reports; no network peer can have it.
 LOCAL_PEERS = frozenset({"127.0.0.1", "::1", "testclient"})
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 FORWARDING_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
 DEVELOPMENT_ONLY = (
     "This MineLedger server is in development mode and only answers requests from the computer it runs on. "
@@ -34,6 +36,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     production = settings.environment == "production"
     if production and (problems := production_problems(settings)):
         raise RuntimeError("MineLedger cannot start in production mode: " + "; ".join(problems))
+    if production:
+        try:  # Fail now, not with a 500 on the first signed-in request. This makes no network call.
+            TokenVerifier(settings.auth_issuer, settings.auth_audience, settings.auth_algorithms, settings.auth_jwks_url)
+        except ValueError as error:
+            raise RuntimeError(f"MineLedger cannot start in production mode: MINELEDGER_AUTH_ALGORITHMS: {error}") from None
 
     app = FastAPI(
         title="MineLedger API",
@@ -51,7 +58,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.middleware("http")
         async def development_serves_this_computer_only(request: Request, call_next):
             peer = request.client.host if request.client else None
-            if peer not in LOCAL_PEERS or any(name in request.headers for name in FORWARDING_HEADERS):
+            # The Host check stops a tunnel that forwards from this computer without adding a forwarding
+            # header, and a web page that rebinds its own name to 127.0.0.1 (DNS rebinding).
+            host = request.url.hostname
+            local_host = host in LOCAL_HOSTS or (peer == "testclient" and host == "testserver")
+            if peer not in LOCAL_PEERS or not local_host or any(name in request.headers for name in FORWARDING_HEADERS):
                 return JSONResponse({"detail": DEVELOPMENT_ONLY}, status_code=status.HTTP_403_FORBIDDEN)
             return await call_next(request)
 

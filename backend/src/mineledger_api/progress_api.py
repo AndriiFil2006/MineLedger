@@ -32,10 +32,23 @@ IdempotencyKey = Annotated[
     ),
 ]
 
+CurriculumRevision = Annotated[
+    str | None,
+    Header(
+        alias="X-Curriculum-Revision",
+        max_length=64,
+        pattern=r"^[0-9a-f]+$",
+        description=(
+            "Optional: the `curriculum_revision` returned with the questions. If the content has changed "
+            "since, the answer is refused with 409 instead of being graded against different content."
+        ),
+    ),
+]
+
 router = APIRouter(prefix="/api/v1", tags=["student progress"], responses=ROLE_ERRORS)
 SUBMISSION_ERRORS = {
     404: {"description": "No question with this ID"},
-    409: {"description": "Assignment not available, concept locked, or Recharge not unlocked yet"},
+    409: {"description": "Assignment not available, concept locked, Recharge not unlocked yet, or the curriculum changed"},
     422: {
         "description": (
             "Malformed request, not a multiple-choice question, or the idempotency key was already "
@@ -71,10 +84,10 @@ def _assignment(state: progress.AssignmentState) -> schemas.AssignmentProgress:
 
 
 def _submit(
-    session: Session, user_id, question_id: str, request: schemas.SubmissionRequest, key: str, mode: str
+    session: Session, user_id, question_id: str, request: schemas.SubmissionRequest, key: str, mode: str, revision: str | None
 ) -> schemas.SubmissionResult:
     try:
-        outcome = progress.submit_answer(session, user_id, question_id, request.selected_option_id, key, mode)
+        outcome = progress.submit_answer(session, user_id, question_id, request.selected_option_id, key, mode, revision)
     except progress.QuestionNotFound as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from None
     except progress.NotPlayable as error:
@@ -105,23 +118,25 @@ def _submit(
 
 @router.post("/questions/{question_id}/submissions", response_model=schemas.SubmissionResult, responses=SUBMISSION_ERRORS)
 def submit_graded_answer(
-    question_id: str, request: schemas.SubmissionRequest, key: IdempotencyKey, user: StudentUser, session: SessionDep
+    question_id: str, request: schemas.SubmissionRequest, key: IdempotencyKey, user: StudentUser, session: SessionDep,
+    revision: CurriculumRevision = None,
 ) -> schemas.SubmissionResult:
     """Official submission: graded on the server, recorded, and able to earn a mastery credit and concept XP."""
-    return _submit(session, user.id, question_id, request, key, MODE_GRADED)
+    return _submit(session, user.id, question_id, request, key, MODE_GRADED, revision)
 
 
 @router.post(
     "/questions/{question_id}/recharge-submissions", response_model=schemas.SubmissionResult, responses=SUBMISSION_ERRORS
 )
 def submit_recharge_answer(
-    question_id: str, request: schemas.SubmissionRequest, key: IdempotencyKey, user: StudentUser, session: SessionDep
+    question_id: str, request: schemas.SubmissionRequest, key: IdempotencyKey, user: StudentUser, session: SessionDep,
+    revision: CurriculumRevision = None,
 ) -> schemas.SubmissionResult:
     """Recharge Practice: graded and explained, recorded as practice, and never worth credit or XP.
 
     Available once the student has completed the assignment the question belongs to.
     """
-    return _submit(session, user.id, question_id, request, key, MODE_RECHARGE)
+    return _submit(session, user.id, question_id, request, key, MODE_RECHARGE, revision)
 
 
 @router.get("/progress", response_model=schemas.ProgressSummary)

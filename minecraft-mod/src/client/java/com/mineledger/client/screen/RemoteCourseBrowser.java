@@ -6,8 +6,19 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.network.chat.Component;
 
-/** Backend-mode Courses tab: presents {@link RemoteCurriculumBrowser} state. Read-only; nothing here grades. */
+/**
+ * Backend-mode Courses tab: presents {@link RemoteCurriculumBrowser} state. Browsing is read-only and nothing
+ * here grades; a signed-in student can start an assignment, which opens the online assignment window.
+ */
 final class RemoteCourseBrowser {
+    /** Whether, and how, the open assignment can be started for official credit. */
+    interface OnlineWork {
+        /** Empty when a signed-in student may start; otherwise why not. */
+        java.util.Optional<String> unavailableBecause();
+
+        void start(RemoteCurriculumBrowser.AssignmentPreview assignment);
+    }
+
     /**
      * @param connectionLost the screen already shows the connection problem and its Retry Connection button,
      *                       so a failed page only offers the way back to what is still loaded
@@ -15,7 +26,7 @@ final class RemoteCourseBrowser {
      *                       fast response replaces it directly instead of flashing a loading page in between
      */
     static void populate(LinearLayout body, int width, Font font, RemoteCurriculumBrowser browser, Runnable refresh,
-            boolean connectionLost, boolean showLoading) {
+            boolean connectionLost, boolean showLoading, OnlineWork online) {
         if (browser.error().isPresent()) {
             text(body, width, font, connectionLost ? "This page could not be loaded."
                     : "Could not load from the server.\n" + browser.error().get()
@@ -34,7 +45,7 @@ final class RemoteCourseBrowser {
         }
         switch (browser.view()) {
             case COURSES -> {
-                text(body, width, font, "Online courses (view-only)");
+                text(body, width, font, "Online courses");
                 for (var course : browser.courses()) {
                     body.addChild(Button.builder(Component.literal(course.title()), button -> browser.openCourse(course.id()))
                             .size(width, 20).build());
@@ -76,10 +87,15 @@ final class RemoteCourseBrowser {
                             + count(concept.questionIds().size(), "question") + "  ·  "
                             + concept.lesson().map(lesson -> "Lesson: " + lesson.title()).orElse("No lesson"));
                 }
+                var blocked = online.unavailableBecause();
+                Button start = body.addChild(Button.builder(Component.literal("Start or Continue Assignment  ·  graded by the server"),
+                        button -> online.start(preview)).size(width, 20).build());
+                start.active = blocked.isEmpty() && !preview.questions().isEmpty() && !connectionLost;
+                text(body, width, font, blocked.orElse("Your answers are graded by the MineLedger server and earn server XP. "
+                        + "This is separate from offline practice and local XP."));
                 Button questions = body.addChild(Button.builder(Component.literal("Preview Questions ("
                         + preview.questions().size() + ")"), button -> show(browser, 0, refresh)).size(width, 20).build());
                 questions.active = !preview.questions().isEmpty();
-                text(body, width, font, "View-only preview: online assignments are not graded yet and do not change mastery or XP.");
             }
             case QUESTION -> {
                 var preview = browser.assignment().orElseThrow();
@@ -97,7 +113,7 @@ final class RemoteCourseBrowser {
                 Button next = row.addChild(Button.builder(Component.literal("Next"),
                         button -> show(browser, index + 1, refresh)).size(120, 20).build());
                 next.active = index + 1 < preview.questions().size();
-                text(body, width, font, "View-only preview: answers are not graded online yet.");
+                text(body, width, font, "Preview only. To answer for credit, go back and start the assignment.");
             }
         }
     }

@@ -22,6 +22,7 @@ import com.mineledger.backend.RemoteCurriculum.*;
 import com.mineledger.backend.auth.AccountApi.RemoteUser;
 import com.mineledger.backend.auth.AccountApi.Role;
 import com.mineledger.backend.auth.AuthSettings;
+import com.mineledger.backend.online.RemoteProgress;
 import com.mineledger.education.lesson.ConceptLesson;
 
 /**
@@ -117,7 +118,10 @@ public final class BackendJson {
             questions.add(new Question(id, text(q, "concept_id"), text(q, "prompt"), nullableText(q, "difficulty"), options));
         }
         unique(questions.stream().map(Question::id).toList(), "question");
-        return new AssignmentQuestions(text(o, "assignment_id"), questions);
+        // Required like every other field: an answer must always be tied to the content it was loaded from.
+        Optional<String> revision = Optional.of(text(o, "curriculum_revision"));
+        if (!revision.get().matches("[0-9a-f]{1,64}")) throw bad("\"curriculum_revision\" is not a revision");
+        return new AssignmentQuestions(text(o, "assignment_id"), revision, questions);
     }); }
 
     /** Empty when the server reports that sign-in is not configured. */
@@ -145,6 +149,81 @@ public final class BackendJson {
         };
         return new RemoteUser(id, role);
     }); }
+
+    /** {@code GET /api/v1/progress}: the student's official XP and progress, as the server computed them. */
+    public static RemoteProgress.Summary progressSummary(String body) { return parse(body, "progress", root -> {
+        JsonObject o = object(root, "progress");
+        List<RemoteProgress.Assignment> assignments = new ArrayList<>();
+        for (JsonObject a : objects(field(o, "assignments"), "assignments")) assignments.add(assignmentProgress(a));
+        unique(assignments.stream().map(RemoteProgress.Assignment::assignmentId).toList(), "assignment");
+        return new RemoteProgress.Summary(integer(o, "total_xp"), assignments);
+    }); }
+
+    /** The server's answer to a submission. A verdict or reward that is missing or contradictory is refused. */
+    public static RemoteProgress.SubmissionResult submissionResult(String body) { return parse(body, "submission result", root -> {
+        JsonObject o = object(root, "submission result");
+        RemoteProgress.Verdict verdict = switch (text(o, "status")) {
+            case "correct" -> RemoteProgress.Verdict.CORRECT;
+            case "incorrect" -> RemoteProgress.Verdict.INCORRECT;
+            case "invalid_option" -> RemoteProgress.Verdict.INVALID_OPTION;
+            default -> throw bad("\"status\" must be correct, incorrect or invalid_option");
+        };
+        boolean recharge = switch (text(o, "mode")) {
+            case "graded" -> false;
+            case "recharge" -> true;
+            default -> throw bad("\"mode\" must be graded or recharge");
+        };
+        boolean credit = flag(o, "credit_earned");
+        boolean completed = flag(o, "concept_completed");
+        int xp = integer(o, "xp_awarded");
+        if (flag(o, "correct") != (verdict == RemoteProgress.Verdict.CORRECT)) throw bad("\"correct\" contradicts \"status\"");
+        if (credit && (recharge || verdict != RemoteProgress.Verdict.CORRECT) || completed && !credit || xp > 0 && !completed) {
+            throw bad("the rewards contradict the verdict");
+        }
+        JsonElement selected = field(o, "selected_option_id");
+        if (!selected.isJsonNull() && !isString(selected)) throw bad("\"selected_option_id\" must be text or null");
+        return new RemoteProgress.SubmissionResult(text(o, "attempt_id"), recharge, text(o, "question_id"), text(o, "concept_id"),
+                text(o, "assignment_id"), selected.isJsonNull() ? Optional.empty() : Optional.of(selected.getAsString()), verdict,
+                text(o, "feedback"), credit, completed, xp, flag(o, "replayed"), integer(o, "total_xp"),
+                assignmentProgress(object(field(o, "assignment"), "assignment")));
+    }); }
+
+    private static RemoteProgress.Assignment assignmentProgress(JsonObject o) {
+        RemoteProgress.Status status = switch (text(o, "status")) {
+            case "not_started" -> RemoteProgress.Status.NOT_STARTED;
+            case "in_progress" -> RemoteProgress.Status.IN_PROGRESS;
+            case "completed" -> RemoteProgress.Status.COMPLETED;
+            default -> throw bad("\"status\" must be not_started, in_progress or completed");
+        };
+        List<RemoteProgress.Concept> concepts = new ArrayList<>();
+        for (JsonObject c : objects(field(o, "concepts"), "concepts")) {
+            int correct = integer(c, "correct_answers");
+            int required = positive(c, "required_correct_answers");
+            boolean completed = flag(c, "completed");
+            List<String> credited = ids(c, "credited_question_ids");
+            // "completed" is not checked against the counts: a completion is a stored fact that stays true when
+            // the curriculum later asks for more correct answers or moves a credited question.
+            if (correct != credited.size()) throw bad("concept progress is inconsistent");
+            concepts.add(new RemoteProgress.Concept(text(c, "concept_id"), correct, required, completed, flag(c, "locked"),
+                    integer(c, "xp_awarded"), credited, ids(c, "attempted_question_ids")));
+        }
+        unique(concepts.stream().map(RemoteProgress.Concept::conceptId).toList(), "concept");
+        int completedConcepts = integer(o, "completed_concepts");
+        int totalConcepts = integer(o, "total_concepts");
+        Optional<String> current = nullableText(o, "current_concept_id");
+        if (totalConcepts != concepts.size() || completedConcepts != concepts.stream().filter(RemoteProgress.Concept::completed).count()
+                || current.isPresent() && concepts.stream().noneMatch(concept -> concept.conceptId().equals(current.get()))) {
+            throw bad("assignment progress is inconsistent");
+        }
+        return new RemoteProgress.Assignment(text(o, "assignment_id"), status, completedConcepts, totalConcepts, integer(o, "xp_earned"),
+                current, concepts);
+    }
+
+    private static boolean flag(JsonObject object, String key) {
+        JsonElement value = field(object, key);
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) throw bad("\"" + key + "\" must be true or false");
+        return value.getAsBoolean();
+    }
 
     /** FastAPI's {@code {"detail": "..."}} error text, if this body has one. Never throws. */
     public static Optional<String> errorDetail(String body) {

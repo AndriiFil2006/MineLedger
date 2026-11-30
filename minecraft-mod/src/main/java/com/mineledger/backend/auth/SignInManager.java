@@ -414,6 +414,17 @@ public final class SignInManager {
         return result;
     }
 
+    /**
+     * A new access token, for when the MineLedger server has just rejected the current one although it had
+     * not expired. Uses the refresh token; without one, or if the provider refuses, the session ends.
+     * Completes on the owner thread.
+     */
+    public CompletableFuture<String> renewedAccessToken() {
+        if (state != State.SIGNED_IN) return CompletableFuture.failedFuture(new AuthException(Kind.REJECTED, "You are not signed in."));
+        accessExpiresAtMillis = 0;
+        return accessToken();
+    }
+
     /** Game shutdown: stop listening and ignore anything still in flight. The stored session is kept. */
     public void close() {
         ticket++;

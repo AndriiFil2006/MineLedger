@@ -63,26 +63,39 @@ including in Recharge. It returns to the same exercise state and never awards XP
   memory and only the refresh token is stored (`mineledger/session.json`). Tokens go only over https or to
   this computer. The auth package must stay free of Minecraft, progress and accounting classes, and must
   never touch local progress or XP. Sign-in is available only while Online; offline behavior is unchanged.
-  The mod still does not submit answers or read server progress.
+- Online assignments (Milestone 13D): from the online Courses tab a signed-in student opens
+  `OnlineAssignmentScreen`, driven by `OnlineAssignmentSession` (no Minecraft classes). The server grades and
+  owns credits, completion and XP; the client only sends question ID, option ID and an idempotency key, and
+  picks the next eligible question from server-reported IDs. Never call `ConceptProgressionService`, the local
+  grader or the local save from online code, and never show local XP as server XP or add the two. Submission
+  rules that must hold: the key is created once per attempt and reused for every retry; the pending answer is
+  written to `mineledger/pending/<account id>.json` (no tokens) before sending and settled before any new
+  attempt; a timeout, dropped connection, 5xx or unreadable reply is "outcome unknown", never failure; 401
+  renews the token once and resends unchanged; 404/409/422 drop the answer and reload progress; an official
+  question is never graded offline. Submissions carry `X-Curriculum-Revision` so changed content is refused.
+  `ConceptProgressStripWidget` is shared by the offline and online windows; keep it data-only.
 - Server-authoritative progress (Milestone 13B, backend only): authenticated students submit an option ID
   with an `Idempotency-Key`; the server grades, records the attempt, and owns credits, concept completion
   and XP (20 per concept, same rules as Java `ConceptProgressionService`, including concept order). Never
   accept a user ID, verdict, XP or completion from a client. Each submission locks the student's `users`
   row; primary keys and unique/check constraints back that up, so keep both. Assignment progress is derived,
-  not stored. Recharge submissions are recorded but must never write credits or completions. The mod does
-  not call any of this, and local progress is never migrated or uploaded.
+  not stored. Recharge submissions are recorded but must never write credits or completions. The mod
+  reaches this only through online assignments (13D above); local progress is never migrated or uploaded.
 - Connection modes (Milestones 11B/12): MineLedger Settings chooses Automatic (`auto`, default), Online
   Required (`backend`) or Offline Practice (`offline`), saved in runtime `mineledger/config.json` and applied
-  without a restart. `ConnectionManager` owns the live state. Online is a view-only curriculum browser and
-  question preview over async HTTP (GET only). It must never grade, award XP or touch mastery/progress, and
-  backend content must not be converted into local mastery models (the API hides answer keys).
+  without a restart. `ConnectionManager` owns the live state. Online browsing is a curriculum browser and
+  question preview over async HTTP (GET only); the one exception to GET-only is a signed-in student's
+  submissions from the online assignment window (13D above). Online code must never grade, award local XP or
+  touch local mastery/progress, and backend content must not be converted into local mastery models (the API
+  hides answer keys).
   Automatic falls back to offline practice only when deciding fresh (app opened, retry from offline); a
   failure while backend content is on screen becomes Connection lost and waits for the student. Online
   Required never shows local content without the explicit Switch to Offline Practice. Offline preference
   makes no network calls. Assignment/journal screens must stay independent of connection state.
   No HTTP on the render thread; apply results on the client thread and drop stale ones; no polling.
-  Local XP is labeled local/practice XP and is never uploaded. Do not add backend grading, mod-side auth, learner
-  progress/XP sync, or AI generation without a new user request.
+  Local XP is labeled local/practice XP and is never uploaded. Sign-in (13C) and server-graded online
+  assignments (13D) exist; do not add anything beyond them, such as syncing or migrating local progress/XP,
+  or AI generation, without a new user request.
 - Do not add LLM grading, a course engine, or multiline journal entries without a new user request.
   Accounting principles remain real accounting.
 
@@ -122,6 +135,8 @@ literals. Read `CURRICULUM_ARCHITECTURE.md` for schema, references, backend impo
 | Backend setup, API, importer rules (paths relative to repo root) | `backend/README.md`; code in `backend/src/mineledger_api/` (`models`, `curriculum` = Python port of `CurriculumLoader`, `importer`, `grading`, `schemas`, `api`, `cli`); migrations in `backend/migrations/versions/` |
 | Backend auth, roles, user CLI (paths relative to repo root) | `backend/AUTHENTICATION.md`; `backend/src/mineledger_api/auth.py` (`TokenVerifier`, `CurrentUser`/`StudentUser`/`TeacherUser` dependencies, `/users/me`), `users.py` (provisioning, role changes), `models.User`, migration `0002`; tests in `backend/tests/test_auth.py` (loopback fake identity provider, no real provider needed) |
 | Game sign-in, tokens, loopback callback | `backend/AUTHENTICATION.md` (Auth0 setup in section 4, manual test in section 8); `src/main/java/com/mineledger/backend/auth/` (`SignInManager` state machine, `OidcHttpClient`, `LoopbackCallbackServer`, `Pkce`, `IdToken`, `RefreshTokenStore`, `AccountApi`); client `BackendRuntime.account()` and the Account section of Settings in `MineLedgerScreen`; tests in `src/test/java/com/mineledger/backend/auth/` (`SignInFlowTest` runs the whole flow over real HTTP against a stand-in provider) |
+| Online assignments, pending answers, server progress in the game | `ONLINE_ASSIGNMENTS.md` (includes the manual test); `src/main/java/com/mineledger/backend/online/` (`OnlineAssignmentSession`, `PendingSubmission`, `Authorized`, `RemoteProgress`, `ProgressApi`, `ServerProgressView`); `BackendClient.progress`/`submit`; client `OnlineAssignmentScreen`, `BackendRuntime.tokens()`/`progressApi()`; tests in `src/test/java/com/mineledger/backend/online/` (`FakeServer` follows the server's rules; `LiveServerSessionTest` runs against a real server when `MINELEDGER_LIVE_URL`/`MINELEDGER_LIVE_TOKEN` are set) |
+| Java client / submission and progress response contract | `shared/fixtures/api_progress/` (real bodies, volatile fields fixed), kept true by `backend/tests/test_progress_contract.py` and parsed by `OnlineProgressJsonTest`; regenerate with `MINELEDGER_WRITE_FIXTURES=1` |
 | Backend submissions, mastery, XP, Recharge, progress API | `backend/PROGRESS.md`; `backend/src/mineledger_api/progress.py` (rules, transaction, derived state), `progress_api.py` (routes), `models.QuestionAttempt`/`QuestionCredit`/`ConceptCompletion`, migration `0003`; tests in `backend/tests/test_progress.py`; `python -m tests.dev_idp` is a local-only identity provider for manual testing |
 | Connection modes, Settings tab, HTTP client, remote browsing | `BACKEND_MODE.md`; `src/main/java/com/mineledger/backend/` (`BackendConfig` parse/migrate/save, `ConnectionManager` state machine and compatibility check, `BackendClient`, `BackendJson`, `RemoteCurriculum` DTOs, `RemoteCurriculumBrowser`); client `BackendRuntime`, `screen/RemoteCourseBrowser`, connection/Settings code in `MineLedgerScreen`; tests in `src/test/java/com/mineledger/backend/` (`FakeBackend` doubles and a loopback test server, no running backend needed) |
 | Java client / API response contract | `shared/fixtures/api_responses/` (real GET bodies + `manifest.json`), checked by `backend/tests/test_api_contract.py` and parsed by the Java backend tests; regenerate from a running backend after intentional API or curriculum changes |

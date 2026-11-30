@@ -16,7 +16,7 @@ two disagree, check the code and fix whichever is stale.
 | Path | Responsibility |
 | --- | --- |
 | `minecraft-mod/` | Fabric mod (Java 25, Minecraft 26.3). Run Gradle here |
-| `minecraft-mod/src/main/java/com/mineledger/` | Domain, free of Minecraft classes: `accounting/` (grading, mastery), `education/` (courses, lessons), `curriculum/` (JSON loader), `progress/` (save files), `backend/` (HTTP client, connection state), `backend/auth/` (sign-in), `presentation/` |
+| `minecraft-mod/src/main/java/com/mineledger/` | Domain, free of Minecraft classes: `accounting/` (grading, mastery), `education/` (courses, lessons), `curriculum/` (JSON loader), `progress/` (save files), `backend/` (HTTP client, connection state), `backend/auth/` (sign-in), `backend/online/` (server-graded assignments), `presentation/` |
 | `minecraft-mod/src/client/` | Every screen, widget and render call |
 | `minecraft-mod/src/main/resources/data/mineledger/curriculum/accounting_101.json` | The single source of curriculum content |
 | `backend/` | FastAPI + SQLAlchemy 2 + Alembic + psycopg 3, Python 3.13, PostgreSQL 17 in Docker |
@@ -33,11 +33,12 @@ it at startup. The backend validates the same file with the same rules and impor
 (`mineledger import-curriculum`); the import is idempotent and refuses destructive changes. The
 database is a copy, never the source. Content is never written as Java or Python literals.
 
-**Mod to backend.** The mod sends read-only `GET` requests over plain `java.net.http`, off the render
-thread: `/health`, `/api/v1/meta` (version check), then the curriculum endpoints. Online mode is a
-view-only browser and question preview. The API hides answer keys, so backend content is never graded
-locally, never earns XP, and is never turned into local mastery models. The backend also has a
-stateless `POST /api/v1/questions/{id}/grade`, which the mod does not call yet.
+**Mod to backend.** The mod talks to the backend over plain `java.net.http`, off the render thread:
+`/health`, `/api/v1/meta` (version check), then the curriculum endpoints, all read-only `GET`s. Browsing
+and question preview need no account. The API hides answer keys, so backend content is never graded
+locally, never earns local XP, and is never turned into local mastery models. The only requests that
+change anything are a signed-in student's answer submissions (see Server progress below). The backend
+also has a stateless `POST /api/v1/questions/{id}/grade`, which the mod never calls.
 
 **Connection modes.** Settings offers Automatic (default), Online Required and Offline Practice, saved
 in `<game dir>/mineledger/config.json`. Automatic falls back to offline practice only when deciding
@@ -57,9 +58,13 @@ MineLedger Settings: the system browser opens, the mod completes Authorization C
 public client, and the sign-in counts once `GET /api/v1/users/me` accepts the token. Sign-in needs the
 server and changes nothing about offline practice. Details: `backend/AUTHENTICATION.md`.
 
-**Server progress (backend only).** Signed-in students can submit answers that the server grades,
-records and rewards, using the same mastery rules as the mod, with idempotency keys and a per-student
-lock. The mod does not call it yet and local progress is separate. Details: `backend/PROGRESS.md`.
+**Server progress.** Signed-in students submit answers that the server grades, records and rewards,
+using the same mastery rules as offline practice, with idempotency keys and a per-student lock
+(`backend/PROGRESS.md`). In the game this is the online assignment window, opened from the online
+Courses tab: the client sends a question ID, an option ID and a key, and displays the server's verdict,
+bars and XP. An answer whose outcome is unknown stays pending on disk and is resent with the same key
+until the server settles it. Server progress and local practice are separate and separately labelled.
+Details: `minecraft-mod/ONLINE_ASSIGNMENTS.md`.
 
 ## Conventions
 
@@ -125,8 +130,11 @@ A change to the curriculum JSON or to anything in `shared/fixtures/` affects bot
 - The public stateless grader reveals answers. It exists in development mode only, where the server
   answers just its own computer. Anything students can reach runs with `MINELEDGER_ENV=production`.
 - Answer keys and explanations stay out of every question-retrieval response; tests check this.
-- The server never accepts a user ID, verdict, XP amount or completion flag from a client.
+- The server never accepts a user ID, verdict, XP amount or completion flag from a client, and online
+  code in the mod never grades or computes progress itself.
+- A submission's idempotency key is created once and reused for every retry. A timeout is "outcome
+  unknown", never "not processed". The pending-answer file holds no token.
 - Duplicate credit and XP are prevented by database constraints as well as the transaction lock; keep both.
 - Secrets, including the database URL for any real deployment, come from the environment.
-- These need a new, explicit request: the mod submitting answers or using server progress, syncing
-  or migrating local progress, LLM grading, AI question generation.
+- These need a new, explicit request: syncing or migrating local progress, teacher features, LLM
+  grading, AI question generation.

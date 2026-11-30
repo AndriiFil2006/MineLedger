@@ -66,7 +66,8 @@ public final class RemoteCurriculum {
         public Question { options = List.copyOf(options); }
     }
 
-    public record AssignmentQuestions(String assignmentId, List<Question> questions) {
+    /** {@code revision} identifies the content the questions came from. The server always sends one. */
+    public record AssignmentQuestions(String assignmentId, Optional<String> revision, List<Question> questions) {
         public AssignmentQuestions { questions = List.copyOf(questions); }
     }
 

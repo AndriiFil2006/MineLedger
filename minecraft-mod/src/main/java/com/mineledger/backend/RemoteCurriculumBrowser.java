@@ -23,7 +23,8 @@ public final class RemoteCurriculumBrowser {
     public enum View { COURSES, COURSE, UNIT, ASSIGNMENT, QUESTION }
 
     /** One assignment's cross-checked preview content. */
-    public record AssignmentPreview(AssignmentDetail assignment, List<ConceptDetail> concepts, List<Question> questions) {
+    public record AssignmentPreview(AssignmentDetail assignment, List<ConceptDetail> concepts, List<Question> questions,
+            Optional<String> revision) {
         public AssignmentPreview {
             concepts = List.copyOf(concepts);
             questions = List.copyOf(questions);
@@ -63,7 +64,7 @@ public final class RemoteCurriculumBrowser {
                     require(question.conceptId().equals(concept.id()), "question " + question.id() + " names the wrong concept");
                 }
             }
-            return new AssignmentPreview(detail, concepts, questions.questions());
+            return new AssignmentPreview(detail, concepts, questions.questions(), questions.revision());
         }
     }
 
@@ -193,6 +194,15 @@ public final class RemoteCurriculumBrowser {
     public void showQuestion(int index) {
         if (loading || assignment == null || index < 0 || index >= assignment.questions().size()) return;
         questionIndex = index;
+    }
+
+    /**
+     * Forgets the open assignment so that it is fetched again the next time it is opened. For when the
+     * server has shown that its content changed.
+     */
+    public void discardAssignment() {
+        assignment = null;
+        questionIndex = -1;
     }
 
     public boolean canRetry() { return error != null && retry != null; }

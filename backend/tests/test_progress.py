@@ -272,6 +272,13 @@ def test_invalid_options_are_recorded_and_earn_nothing(submit, get, session, opt
     assert get("alex", ATTEMPTS).json()["attempts"][0]["status"] == "invalid_option"
 
 
+def test_ids_the_database_cannot_hold_are_refused_and_record_nothing(submit, get, session):
+    """PostgreSQL refuses a NUL character in text, so these must never reach it (that would be a 500)."""
+    assert submit("alex", SHOVELS, "a\x00b").status_code == 422
+    assert submit("alex", "inventory.shovels%00", CORRECT[SHOVELS]).status_code == 404
+    assert all_rows(session) == (0, 0, 0)
+
+
 def test_a_missing_option_field_is_an_invalid_option(api, idp, session):
     response = api.post(
         f"/api/v1/questions/{SHOVELS}/submissions", json={}, headers={**bearer(idp.token("alex")), "Idempotency-Key": new_key()}
@@ -886,7 +893,7 @@ def test_the_progress_api_takes_no_user_identifier(api):
     for path in student_paths:
         for operation in paths[path].values():
             names = {parameter["name"] for parameter in operation.get("parameters", [])}
-            assert names <= {"question_id", "assignment_id", "Idempotency-Key", "limit", "offset"}, path
+            assert names <= {"question_id", "assignment_id", "Idempotency-Key", "X-Curriculum-Revision", "limit", "offset"}, path
         assert "user" not in path
 
 
@@ -951,3 +958,60 @@ def test_reimporting_the_curriculum_keeps_progress(answer, get, session, bundled
     assert not report.changed
     assert get("alex", PROGRESS).json() == before
     assert all_rows(session) == (2, 2, 1)
+
+
+# --- Curriculum revision -----------------------------------------------------------------------------
+
+
+def revision(api) -> str:
+    return api.get(f"/api/v1/assignments/{ASSIGNMENT}/questions").json()["curriculum_revision"]
+
+
+def test_questions_carry_a_revision_that_changes_with_the_content(api, session):
+    first = revision(api)
+    assert len(first) == 64 and set(first) <= set("0123456789abcdef")
+    assert revision(api) == first
+    session.execute(text("UPDATE curriculum_bundles SET content_sha256 = repeat('a', 64)"))
+    session.commit()
+    assert revision(api) != first
+
+
+def test_an_answer_is_accepted_with_the_revision_it_was_loaded_from(api, submit, session):
+    body = submit("alex", SHOVELS, CORRECT[SHOVELS], headers={"X-Curriculum-Revision": revision(api)}).json()
+    assert body["credit_earned"] is True
+    assert all_rows(session) == (1, 1, 0)
+
+
+@pytest.mark.parametrize("recharge", [False, True])
+def test_an_answer_loaded_from_changed_content_is_refused_not_graded(api, submit, answer, session, recharge):
+    if recharge:
+        answer("alex", SHOVELS, BOOKS, SETTLEMENT, PARTIAL)
+    before = all_rows(session)
+    stale = revision(api)
+    session.execute(text("UPDATE curriculum_bundles SET content_sha256 = repeat('b', 64)"))
+    session.commit()
+    for option in (CORRECT[LANTERNS], "lanterns.cash"):
+        response = submit("alex", LANTERNS, option, recharge=recharge, headers={"X-Curriculum-Revision": stale})
+        assert response.status_code == 409
+        assert response.json() == {"detail": "The course content changed after this question was loaded. Reload the assignment."}
+    assert all_rows(session) == before
+    fresh = {"X-Curriculum-Revision": revision(api)}
+    assert submit("alex", LANTERNS, CORRECT[LANTERNS], recharge=recharge, headers=fresh).status_code == 200
+
+
+def test_a_recorded_answer_is_replayed_even_if_the_content_changed_since(api, submit, session):
+    key, loaded = new_key(), revision(api)
+    first = submit("alex", SHOVELS, CORRECT[SHOVELS], key=key, headers={"X-Curriculum-Revision": loaded}).json()
+    session.execute(text("UPDATE curriculum_bundles SET content_sha256 = repeat('c', 64)"))
+    session.commit()
+    replay = submit("alex", SHOVELS, CORRECT[SHOVELS], key=key, headers={"X-Curriculum-Revision": loaded})
+    assert replay.status_code == 200
+    assert replay.json() == {**first, "replayed": True}
+    assert all_rows(session) == (1, 1, 0)
+
+
+def test_the_revision_header_is_optional_and_validated(submit, session):
+    assert submit("alex", SHOVELS, WRONG[SHOVELS]).status_code == 200
+    for value in ("not-hex!", "A" * 64, "a" * 65, "DROP TABLE"):
+        assert submit("alex", SHOVELS, CORRECT[SHOVELS], headers={"X-Curriculum-Revision": value}).status_code == 422, value
+    assert all_rows(session) == (1, 0, 0)

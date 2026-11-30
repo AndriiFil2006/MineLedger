@@ -2,6 +2,7 @@ package com.mineledger.backend;
 
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -13,19 +14,27 @@ public final class BackendException extends RuntimeException {
 
     private final Kind kind;
     private final int status;
+    private final String detail;
 
     public BackendException(Kind kind, String message) { this(kind, 0, message, null); }
 
-    public BackendException(Kind kind, int status, String message, Throwable cause) {
+    public BackendException(Kind kind, int status, String message, Throwable cause) { this(kind, status, message, cause, null); }
+
+    /** @param detail the server's own explanation of an HTTP error, if it gave one */
+    public BackendException(Kind kind, int status, String message, Throwable cause, String detail) {
         super(message, cause);
         this.kind = kind;
         this.status = status;
+        this.detail = detail;
     }
 
     public Kind kind() { return kind; }
 
     /** HTTP status for {@link Kind#HTTP_STATUS}, otherwise 0. */
     public int status() { return status; }
+
+    /** The server's explanation of an HTTP error (FastAPI's {@code detail}), already shortened for display. */
+    public Optional<String> detail() { return Optional.ofNullable(detail); }
 
     /** True when the server answered and refused this particular request (4xx): the backend itself is reachable. */
     public boolean backendReachable() { return kind == Kind.HTTP_STATUS && status >= 400 && status < 500; }

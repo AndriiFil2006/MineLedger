@@ -1,12 +1,14 @@
 package com.mineledger.backend.auth;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Locale;
 import java.util.Optional;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -46,9 +48,17 @@ public interface RefreshTokenStore {
      *
      * <p>This is a plain file: other software running as the same user can read it. Refresh-token rotation,
      * an absolute lifetime at the provider, and revocation on Sign Out bound what a copy is worth.
+     *
+     * <p>The file also records which MineLedger server the sign-in was made with, and a session made with
+     * another server is not loaded. The issuer and client ID are public values that any server can publish,
+     * so without this a changed server address would be handed a fresh access token for the real one the
+     * next time the app opened. The file is left in place: changing the address back restores the session.
+     *
+     * @param server the configured MineLedger server address; only its scheme, host and port are compared
      */
-    static RefreshTokenStore file(Path gameDirectory) {
+    static RefreshTokenStore file(Path gameDirectory, URI server) {
         Path file = gameDirectory.resolve("mineledger").resolve("session.json");
+        String origin = origin(server);
         return new RefreshTokenStore() {
             @Override
             public Optional<Stored> load() {
@@ -56,6 +66,7 @@ public interface RefreshTokenStore {
                     if (!Files.isRegularFile(file) || Files.size(file) > 64 * 1024) return Optional.empty();
                     JsonObject json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
                     if (!"1".equals(text(json, "version"))) return Optional.empty();
+                    if (!origin.equals(text(json, "server"))) return Optional.empty();
                     String issuer = text(json, "issuer");
                     String clientId = text(json, "client_id");
                     String token = text(json, "refresh_token");
@@ -70,6 +81,7 @@ public interface RefreshTokenStore {
             public void save(Stored stored) throws IOException {
                 JsonObject json = new JsonObject();
                 json.addProperty("version", 1);
+                json.addProperty("server", origin);
                 json.addProperty("issuer", stored.issuer());
                 json.addProperty("client_id", stored.clientId());
                 json.addProperty("refresh_token", stored.refreshToken());
@@ -115,5 +127,12 @@ public interface RefreshTokenStore {
                 return text.isBlank() ? null : text;
             }
         };
+    }
+
+    /** {@code scheme://host:port} in lower case with the scheme's default port filled in. */
+    private static String origin(URI server) {
+        String scheme = String.valueOf(server.getScheme()).toLowerCase(Locale.ROOT);
+        int port = server.getPort() >= 0 ? server.getPort() : "https".equals(scheme) ? 443 : 80;
+        return scheme + "://" + String.valueOf(server.getHost()).toLowerCase(Locale.ROOT) + ":" + port;
     }
 }

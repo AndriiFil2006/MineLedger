@@ -8,15 +8,15 @@ import net.minecraft.client.gui.components.ScrollableLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.network.chat.Component;
 
-/** Read-only lesson view. The exact practice Screen is retained as the return target. */
+/** Read-only lesson view. The exact practice Screen (local or online) is retained as the return target. */
 final class ConceptLessonScreen extends ScaledAppScreen {
-    private final ConceptAssignmentScreen practice;
+    private final net.minecraft.client.gui.screens.Screen practice;
     private final ConceptLesson lesson;
     private final String conceptTitle;
     private ScrollableLayout scroll;
     private double scrollAmount;
 
-    ConceptLessonScreen(ConceptAssignmentScreen practice, ConceptLesson lesson, String conceptTitle) {
+    ConceptLessonScreen(net.minecraft.client.gui.screens.Screen practice, ConceptLesson lesson, String conceptTitle) {
         super(Component.literal("MineLedger · Learn"));
         this.practice = practice;
         this.lesson = lesson;

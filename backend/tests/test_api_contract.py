@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -22,4 +23,7 @@ def test_manifest_lists_every_fixture_file():
 def test_api_returns_the_shared_fixture(client, entry):
     response = client.get(entry["path"])
     assert response.status_code == 200
+    if os.environ.get("MINELEDGER_WRITE_FIXTURES"):  # regenerate after an intentional change, then review the diff
+        compact = json.dumps(response.json(), separators=(",", ":"), ensure_ascii=False)  # the form the files are kept in
+        (FIXTURES / entry["file"]).write_text(compact, encoding="utf-8")
     assert response.json() == json.loads((FIXTURES / entry["file"]).read_text(encoding="utf-8"))

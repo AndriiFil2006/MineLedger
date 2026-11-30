@@ -225,7 +225,7 @@ public class SignInFlowTest {
 
     private SignInManager manager(Consumer<URI> browser) {
         return new SignInManager(() -> backend, provider, new LoopbackCallbackServer(List.of(0)), browser,
-                RefreshTokenStore.file(folder.getRoot().toPath()), clientThread, () -> System.currentTimeMillis() + clockOffsetMillis.get(),
+                RefreshTokenStore.file(folder.getRoot().toPath(), URI.create(url())), clientThread, () -> System.currentTimeMillis() + clockOffsetMillis.get(),
                 AuthSettings.secure(url()));
     }
 

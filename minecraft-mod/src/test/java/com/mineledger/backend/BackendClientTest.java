@@ -183,6 +183,34 @@ public class BackendClientTest {
     }
 
     @Test
+    public void aBodyOverTheSizeLimitIsRefusedWithoutBeingReadToTheEnd() throws Exception {
+        java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
+        long endless = 64L * BackendClient.MAX_RESPONSE_BYTES;
+        routes.put(ApiFixtures.COURSE, exchange -> {
+            exchange.sendResponseHeaders(200, 0); // chunked: no length is announced
+            byte[] chunk = new byte[64 * 1024];
+            java.util.Arrays.fill(chunk, (byte) ' ');
+            while (sent.get() < endless) {
+                exchange.getResponseBody().write(chunk);
+                sent.addAndGet(chunk.length);
+            }
+        });
+        BackendException error = failure(client.course("accounting101"));
+        assertEquals(Kind.MALFORMED_RESPONSE, error.kind());
+        assertTrue(error.getMessage(), error.getMessage().contains("too large"));
+        assertTrue("The client stopped reading: " + sent.get(), sent.get() < endless);
+
+        byte[] exactlyAtTheLimit = new byte[BackendClient.MAX_RESPONSE_BYTES];
+        java.util.Arrays.fill(exactlyAtTheLimit, (byte) ' ');
+        routes.put(ApiFixtures.COURSE, exchange -> {
+            exchange.sendResponseHeaders(200, exactlyAtTheLimit.length);
+            exchange.getResponseBody().write(exactlyAtTheLimit);
+        });
+        assertFalse("A body of exactly the limit is read in full and judged on its content",
+                failure(client.course("accounting101")).getMessage().contains("too large"));
+    }
+
+    @Test
     public void missingFieldNamesTheField() throws Exception {
         route(ApiFixtures.QUESTIONS, 200, ApiFixtures.body(ApiFixtures.QUESTIONS).replaceFirst("\"prompt\"", "\"question\""));
         BackendException error = failure(client.assignmentQuestions("inventory_fundamentals"));

@@ -41,7 +41,9 @@ def serve(imported, clean_db):
         app = create_app(settings)
         app.dependency_overrides[get_session] = override
         app.dependency_overrides[get_settings] = lambda: settings
-        return TestClient(app, client=(peer, 50000))
+        # A network peer addresses the server by its address; only the in-process client may say "testserver".
+        base_url = "http://testserver" if peer == "testclient" else "http://127.0.0.1:8000"
+        return TestClient(app, base_url=base_url, client=(peer, 50000))
 
     return build
 
@@ -102,6 +104,11 @@ def test_production_settings_that_are_safe_have_no_problems():
         ({"auth_issuer": "http://127.0.0.1:9011"}, "MINELEDGER_AUTH_ISSUER must be an https:// URL"),
         ({"auth_jwks_url": "http://keys.example/jwks.json"}, "MINELEDGER_AUTH_JWKS_URL must be an https:// URL"),
         ({"database_url": DEFAULT_DATABASE_URL}, "MINELEDGER_DATABASE_URL is the built-in development database and password"),
+        (
+            {"database_url": "postgresql+psycopg://mineledger:mineledger@db.internal:5432/mineledger"},
+            "MINELEDGER_DATABASE_URL uses the built-in development password",
+        ),
+        ({"database_url": "not a database url"}, "MINELEDGER_DATABASE_URL is not a valid database URL"),
     ],
 )
 def test_production_refuses_to_start_with_unsafe_settings(change, problem):
@@ -118,6 +125,13 @@ def test_production_reports_every_problem_at_once():
     with pytest.raises(RuntimeError) as error:
         create_app(bare)
     assert "hunter2" not in str(error.value) and "mineledger:mineledger" not in str(error.value)
+
+
+@pytest.mark.parametrize("algorithms", [("HS256",), ("RS256", "none"), ()])
+def test_production_refuses_to_start_with_unusable_token_algorithms(algorithms):
+    """Otherwise the server starts cleanly and answers 500 on every signed-in request."""
+    with pytest.raises(RuntimeError, match="cannot start in production mode: MINELEDGER_AUTH_ALGORITHMS"):
+        create_app(replace(PRODUCTION, auth_algorithms=algorithms))
 
 
 @pytest.mark.parametrize("environment", ["prod", "staging", "", "PRODUCTION "])
@@ -172,6 +186,19 @@ def test_development_refuses_requests_that_came_through_a_proxy(serve, header):
     response = client.post(GRADE, json=ANSWER, headers={header: "203.0.113.7"})
     assert response.status_code == 403 and response.json() == {"detail": DEVELOPMENT_ONLY}
     assert client.get("/api/v1/courses", headers={header: "for=203.0.113.7"}).status_code == 403
+
+
+@pytest.mark.parametrize("host", ["dev.example.com", "dev.example.com:8000", "203.0.113.7:8000", "testserver", "localhost.evil.example"])
+def test_development_refuses_requests_addressed_to_another_name(serve, host):
+    """A tunnel from this computer, or a web page that rebinds its name to 127.0.0.1, still names itself in Host."""
+    client = serve(DEVELOPMENT, peer="127.0.0.1")
+    response = client.post(GRADE, json=ANSWER, headers={"Host": host})
+    assert response.status_code == 403 and response.json() == {"detail": DEVELOPMENT_ONLY}
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8000", "localhost:8000", "localhost", "LOCALHOST:8000", "[::1]:8000"])
+def test_development_answers_this_computer_by_any_of_its_names(serve, host):
+    assert serve(DEVELOPMENT, peer="127.0.0.1").get("/api/v1/courses", headers={"Host": host}).status_code == 200
 
 
 def test_the_default_application_is_development(client):

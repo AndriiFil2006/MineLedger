@@ -21,13 +21,15 @@ import java.util.function.Function;
 import com.mineledger.backend.RemoteCurriculum.*;
 import com.mineledger.backend.auth.AccountApi;
 import com.mineledger.backend.auth.AuthSettings;
+import com.mineledger.backend.online.ProgressApi;
+import com.mineledger.backend.online.RemoteProgress;
 
 /**
  * HTTP transport for the FastAPI backend. No Minecraft or GUI types; nothing here blocks the calling thread.
  * Requests and response parsing run on two daemon worker threads. Redirects are not followed, so an
  * {@code Authorization} header can never be forwarded to another host. Nothing here logs.
  */
-public final class BackendClient implements CurriculumApi, AccountApi, AutoCloseable {
+public final class BackendClient implements CurriculumApi, AccountApi, ProgressApi, AutoCloseable {
     static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
     private static final AtomicInteger THREADS = new AtomicInteger();
 
@@ -74,6 +76,36 @@ public final class BackendClient implements CurriculumApi, AccountApi, AutoClose
         return get("/api/v1/users/me", accessToken, BackendJson::user);
     }
 
+    @Override public CompletableFuture<RemoteProgress.Summary> progress(String accessToken) {
+        if (blank(accessToken)) return CompletableFuture.failedFuture(new IllegalArgumentException("An access token is required"));
+        return get("/api/v1/progress", accessToken, BackendJson::progressSummary);
+    }
+
+    /**
+     * The only request that changes anything on the server. The idempotency key travels as a header, so
+     * sending this exact request again can never record or reward the answer a second time.
+     */
+    @Override public CompletableFuture<RemoteProgress.SubmissionResult> submit(String accessToken, String questionId, String optionId,
+            String idempotencyKey, boolean recharge, Optional<String> revision) {
+        if (blank(accessToken) || blank(optionId) || blank(idempotencyKey)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("A token, an answer and an idempotency key are required"));
+        }
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.addProperty("selected_option_id", optionId);
+        try {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/questions/" + segment(questionId)
+                    + (recharge ? "/recharge-submissions" : "/submissions")))
+                    .header("Content-Type", "application/json").header("Idempotency-Key", idempotencyKey)
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+            revision.ifPresent(value -> request.header("X-Curriculum-Revision", value));
+            return send(request, accessToken, BackendJson::submissionResult);
+        } catch (RuntimeException exception) {
+            return CompletableFuture.failedFuture(BackendException.from(exception));
+        }
+    }
+
+    private static boolean blank(String value) { return value == null || value.isBlank(); }
+
     private static String segment(String id) {
         if (id == null || id.isBlank()) throw new IllegalArgumentException("An entity ID is required");
         return URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20");
@@ -82,12 +114,19 @@ public final class BackendClient implements CurriculumApi, AccountApi, AutoClose
     private <T> CompletableFuture<T> get(String path, Function<String, T> parser) { return get(path, null, parser); }
 
     private <T> CompletableFuture<T> get(String path, String bearerToken, Function<String, T> parser) {
+        try {
+            return send(HttpRequest.newBuilder(URI.create(baseUrl + path)).GET(), bearerToken, parser);
+        } catch (RuntimeException exception) {
+            return CompletableFuture.failedFuture(BackendException.from(exception));
+        }
+    }
+
+    private <T> CompletableFuture<T> send(HttpRequest.Builder builder, String bearerToken, Function<String, T> parser) {
         CompletableFuture<HttpResponse<byte[]>> exchange;
         try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(requestTimeout)
-                    .header("Accept", "application/json").GET();
+            builder.timeout(requestTimeout).header("Accept", "application/json");
             if (bearerToken != null) builder.header("Authorization", "Bearer " + bearerToken);
-            exchange = http.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+            exchange = http.sendAsync(builder.build(), CappedBody.upTo(MAX_RESPONSE_BYTES));
         } catch (RuntimeException exception) {
             return CompletableFuture.failedFuture(BackendException.from(exception));
         }
@@ -112,9 +151,9 @@ public final class BackendClient implements CurriculumApi, AccountApi, AutoClose
         }
         int status = response.statusCode();
         if (status != 200) {
-            String detail = BackendJson.errorDetail(text).map(message -> ": " + message).orElse("");
+            Optional<String> detail = BackendJson.errorDetail(text);
             throw new BackendException(BackendException.Kind.HTTP_STATUS, status,
-                    "The backend answered HTTP " + status + detail, null);
+                    "The backend answered HTTP " + status + detail.map(message -> ": " + message).orElse(""), null, detail.orElse(null));
         }
         return text;
     }

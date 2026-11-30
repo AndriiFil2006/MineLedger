@@ -152,16 +152,27 @@ connection state is Online, and it changes nothing about the modes above:
 - Local grading, local XP and Recharge never involve the account. Local XP is never sent to the server,
   merged with server XP or converted into it.
 - Losing the connection does not sign anyone out.
-- The access token is sent to the MineLedger server on `GET /api/v1/users/me` only. Curriculum requests
-  never carry it. Online browsing is still view-only: the game does not submit answers yet.
+- The access token is sent to the MineLedger server only on the authenticated requests: `/users/me`,
+  `/progress` and answer submissions. Curriculum requests never carry it.
 
 Details, Auth0 setup and the manual test: `../backend/AUTHENTICATION.md`. Code:
 `src/main/java/com/mineledger/backend/auth/`.
 
-## Not in the game yet
+## Online assignments (Milestone 13D)
 
-- The game does not submit answers to the backend or read server progress, and nothing is synchronized.
-  Local progress is never converted into official progress.
+A signed-in student can start an assignment from the online Courses tab. The server grades each answer and
+owns mastery and XP; see `ONLINE_ASSIGNMENTS.md`. Browsing and previewing remain read-only, and the modes
+above still decide only where content comes from:
+
+- An official question is never graded offline. If the connection drops, the answer stays pending and the
+  window offers Retry Connection.
+- Automatic fallback still applies when MineLedger is opened afresh; a pending answer then waits until the
+  next online visit.
+
+## Not in the game
+
+- Nothing is synchronized. Local progress is never converted into official progress, and server progress
+  is never written to the local save.
 - **For future authoritative submissions:** a timeout must never be read as "not processed". Each submission
   will need a client-generated idempotency key, stored and deduplicated by the backend, so a retry after a
   lost response returns the original result instead of grading or rewarding twice. The client must keep the

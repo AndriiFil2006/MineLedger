@@ -17,6 +17,7 @@ independently of that lock. Assignment progress is derived from those tables, ne
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 
@@ -30,6 +31,7 @@ from .models import (
     Assignment,
     Concept,
     ConceptCompletion,
+    CurriculumBundle,
     Question,
     QuestionAttempt,
     QuestionCredit,
@@ -55,6 +57,10 @@ class NotMultipleChoice(SubmissionError):
 
 class NotPlayable(SubmissionError):
     """The assignment is Coming Soon, the concept is locked, or Recharge is not unlocked yet."""
+
+
+class CurriculumChanged(NotPlayable):
+    """The question was loaded from content that has since been re-imported."""
 
 
 class IdempotencyKeyReused(SubmissionError):
@@ -111,6 +117,12 @@ class SubmissionOutcome:
     replayed: bool
     assignment: AssignmentState
     total_xp: int
+
+
+def curriculum_revision(session: Session) -> str:
+    """Changes whenever any imported bundle's content does. Opaque to clients."""
+    bundles = session.execute(select(CurriculumBundle.id, CurriculumBundle.content_sha256).order_by(CurriculumBundle.id))
+    return hashlib.sha256("\n".join(f"{bundle_id}:{sha}" for bundle_id, sha in bundles).encode()).hexdigest()
 
 
 def total_xp(session: Session, user_id: uuid.UUID) -> int:
@@ -173,6 +185,8 @@ def playable_assignments(session: Session) -> list[Assignment]:
 
 
 def _load_question(session: Session, question_id: str) -> Question:
+    if "\x00" in question_id:  # PostgreSQL refuses NUL in text; no stored ID can contain one
+        raise QuestionNotFound("Question not found")
     question = session.scalars(
         select(Question)
         .where(Question.id == question_id)
@@ -203,12 +217,13 @@ def submit_answer(
     selected_option_id: str | None,
     idempotency_key: str,
     mode: str = MODE_GRADED,
+    expected_revision: str | None = None,
 ) -> SubmissionOutcome:
     """Grade and record one submission in a single transaction. Commits on success, rolls back on refusal."""
     if mode not in (MODE_GRADED, MODE_RECHARGE):
         raise ValueError(f"Unknown submission mode: {mode!r}")
     try:
-        outcome = _submit(session, user_id, question_id, selected_option_id, idempotency_key, mode)
+        outcome = _submit(session, user_id, question_id, selected_option_id, idempotency_key, mode, expected_revision)
         session.commit()
         return outcome
     except BaseException:
@@ -217,7 +232,8 @@ def submit_answer(
 
 
 def _submit(
-    session: Session, user_id: uuid.UUID, question_id: str, selected_option_id: str | None, idempotency_key: str, mode: str
+    session: Session, user_id: uuid.UUID, question_id: str, selected_option_id: str | None, idempotency_key: str, mode: str,
+    expected_revision: str | None,
 ) -> SubmissionOutcome:
     # Serialize this student's submissions. Everything read below is therefore current until commit.
     session.execute(select(User.id).where(User.id == user_id).with_for_update())
@@ -232,6 +248,11 @@ def _submit(
         return _outcome(session, user_id, earlier, question, _stored_grading(earlier, question), replayed=True)
 
     question = _load_question(session, question_id)
+    # After the replay check: an answer that was already recorded keeps its result whatever happened since.
+    # After the question is loaded: an import that lands between the two reads is then noticed here, rather
+    # than passing the check and being graded against the changed question.
+    if expected_revision is not None and expected_revision != curriculum_revision(session):
+        raise CurriculumChanged("The course content changed after this question was loaded. Reload the assignment.")
     concept = question.concept
     assignment = concept.assignment
     if assignment.availability != "available":

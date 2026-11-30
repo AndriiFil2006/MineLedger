@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from . import schemas
 from .db import get_session
 from .grading import grade_multiple_choice
+from .progress import curriculum_revision
 from .models import Assignment, Base, Concept, ConceptLesson, Course, CurriculumBundle, Question, Unit
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -23,7 +24,10 @@ NOT_FOUND = {404: {"description": "No record with this ID"}}
 
 
 def _require(session: Session, model: type[M], entity_id: str, label: str, *options) -> M:
-    row = session.scalars(select(model).where(model.id == entity_id).options(*options)).one_or_none()
+    # PostgreSQL refuses a NUL character in text outright, which would be a 500 rather than "no such ID".
+    row = None if "\x00" in entity_id else session.scalars(
+        select(model).where(model.id == entity_id).options(*options)
+    ).one_or_none()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"{label} not found: {entity_id}")
     return row
@@ -158,12 +162,16 @@ def get_concept(concept_id: str, session: SessionDep) -> schemas.ConceptDetail:
 @router.get("/assignments/{assignment_id}/questions", response_model=schemas.AssignmentQuestions, responses=NOT_FOUND)
 def get_assignment_questions(assignment_id: str, session: SessionDep) -> schemas.AssignmentQuestions:
     """All of an assignment's multiple-choice questions in concept order. Coming Soon assignments return []."""
+    # Read before the questions: if an import lands in between, the client holds new content under the old
+    # revision and its answers are refused, instead of old content under a revision the server accepts.
+    revision = curriculum_revision(session)
     assignment = _require(
         session, Assignment, assignment_id, "Assignment",
         selectinload(Assignment.concepts).selectinload(Concept.questions).selectinload(Question.options),
     )
     return schemas.AssignmentQuestions(
         assignment_id=assignment.id,
+        curriculum_revision=revision,
         questions=[
             schemas.PublicQuestion(
                 id=q.id, concept_id=c.id, type="multiple_choice", prompt=q.prompt, difficulty=q.difficulty,
