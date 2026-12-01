@@ -18,7 +18,7 @@ from mineledger_api.main import DEVELOPMENT_ONLY, create_app
 GRADE = "/api/v1/questions/inventory.shovels/grade"
 ANSWER = {"selected_option_id": "shovels.inventory_payable"}
 PRODUCTION = Settings(
-    database_url="postgresql+psycopg://app:long-random-password@db.internal:5432/mineledger",
+    database_url="postgresql+psycopg://app:long-random-password@db.internal:5432/mineledger?sslmode=verify-full&sslrootcert=system",
     curriculum_path=BUNDLED_CURRICULUM,
     auth_issuer="https://tenant.example-idp.com/",
     auth_audience="https://api.mineledger.example",
@@ -105,7 +105,7 @@ def test_production_settings_that_are_safe_have_no_problems():
         ({"auth_jwks_url": "http://keys.example/jwks.json"}, "MINELEDGER_AUTH_JWKS_URL must be an https:// URL"),
         ({"database_url": DEFAULT_DATABASE_URL}, "MINELEDGER_DATABASE_URL is the built-in development database and password"),
         (
-            {"database_url": "postgresql+psycopg://mineledger:mineledger@db.internal:5432/mineledger"},
+            {"database_url": "postgresql+psycopg://mineledger:mineledger@db.internal:5432/mineledger?sslmode=verify-full&sslrootcert=system"},
             "MINELEDGER_DATABASE_URL uses the built-in development password",
         ),
         ({"database_url": "not a database url"}, "MINELEDGER_DATABASE_URL is not a valid database URL"),

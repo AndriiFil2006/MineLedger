@@ -19,12 +19,12 @@ two disagree, check the code and fix whichever is stale.
 | `minecraft-mod/src/main/java/com/mineledger/` | Domain, free of Minecraft classes: `accounting/` (grading, mastery), `education/` (courses, lessons), `curriculum/` (JSON loader), `progress/` (save files), `backend/` (HTTP client, connection state), `backend/auth/` (sign-in), `backend/online/` (server-graded assignments), `presentation/` |
 | `minecraft-mod/src/client/` | Every screen, widget and render call |
 | `minecraft-mod/src/main/resources/data/mineledger/curriculum/accounting_101.json` | The single source of curriculum content |
-| `backend/` | FastAPI + SQLAlchemy 2 + Alembic + psycopg 3, Python 3.13, PostgreSQL 17 in Docker |
+| `backend/` | FastAPI + SQLAlchemy 2 + Alembic + psycopg 3, Python 3.13. PostgreSQL 17 in Docker locally; optionally Supabase as hosted PostgreSQL |
 | `backend/src/mineledger_api/` | `curriculum` (Python port of the Java loader), `importer`, `api`, `grading`, `auth`, `users`, `progress`, `progress_api`, `models`, `schemas`, `cli` |
 | `shared/fixtures/` | Cases that the Java and Python suites both run, so the two sides cannot drift |
 
 Topic documents live beside the code (`minecraft-mod/*.md`, `backend/README.md`,
-`backend/AUTHENTICATION.md`, `backend/PROGRESS.md`); `AGENTS.md` says which one to open for which task.
+`backend/AUTHENTICATION.md`, `backend/PROGRESS.md`, `backend/SUPABASE.md`); `AGENTS.md` says which one to open for which task.
 
 ## How the pieces fit
 
@@ -75,7 +75,8 @@ Details: `minecraft-mod/ONLINE_ASSIGNMENTS.md`.
 - Do not change MineOS appearance, navigation, or the computer block's model, textures or
   registration unless asked.
 - No HTTP on the render thread; apply results on the client thread and drop stale ones; no polling.
-- Database changes go in a new Alembic revision. Never edit an applied one.
+- Database changes go in a new Alembic revision. Never edit an applied one. A migration that creates a
+  table also enables row-level security on it.
 - Report compilation and tests separately from interactive GUI checks, and never claim a visual
   check that was not run.
 - Update `AGENTS.md` when architecture, entry points, commands or constraints change.
@@ -135,6 +136,10 @@ A change to the curriculum JSON or to anything in `shared/fixtures/` affects bot
 - A submission's idempotency key is created once and reused for every retry. A timeout is "outcome
   unknown", never "not processed". The pending-answer file holds no token.
 - Duplicate credit and XP are prevented by database constraints as well as the transaction lock; keep both.
-- Secrets, including the database URL for any real deployment, come from the environment.
+- Secrets, including the database URL for any real deployment, come from the environment. A hosted
+  database's URL lives only in the git-ignored `backend/.env.supabase`.
+- Supabase is plain PostgreSQL here: no Supabase Auth, no Data API, no Supabase keys in any client.
+  Only FastAPI connects to the database, over TLS verified against the provider's CA.
+- Never write to a hosted database (migrations, import, tests) unless the user asked for exactly that.
 - These need a new, explicit request: syncing or migrating local progress, teacher features, LLM
   grading, AI question generation.

@@ -31,9 +31,19 @@ class Settings:
     auth_client_id: str | None = None
     # "development" serves this computer only; "production" must pass `production_problems` to start.
     environment: str = "development"
+    # Database connection (see SUPABASE.md). A CA certificate turns on full TLS verification.
+    db_ssl_root_cert: Path | None = None
+    # "session": this process keeps a small connection pool (local PostgreSQL, a direct connection, or a
+    # session-mode pooler). "transaction": a transaction-mode pooler such as Supabase's port 6543, which
+    # does its own pooling and cannot keep prepared statements.
+    db_pooler: str = "session"
+    db_connect_timeout: int = 10
+    db_pool_size: int = 5
 
 
 ENVIRONMENTS = ("development", "production")
+DB_POOLERS = ("session", "transaction")
+LOCAL_DATABASE_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 DEFAULT_ENV_FILE = REPOSITORY_ROOT / "backend" / ".env"
@@ -66,22 +76,68 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+class SettingsError(RuntimeError):
+    """A setting that cannot be used. The message never contains a credential."""
+
+
 def _environment() -> dict[str, str]:
     """The process environment, with `backend/.env` filling in whatever it does not set.
 
     Real environment variables always win. MINELEDGER_ENV_FILE names another file; set it to an empty
     value to read no file at all, which is what the test suite does.
+
+    MINELEDGER_PROFILE=<name> also reads `backend/.env.<name>` on top of the base file, so one database
+    can be swapped for another (`.env.supabase`) without touching anything else. A profile whose file is
+    missing is an error: silently falling back to the local database would be worse.
     """
     chosen = os.environ.get("MINELEDGER_ENV_FILE")
     if chosen is not None and not chosen.strip():
         return dict(os.environ)
-    return {**read_env_file(Path(chosen) if chosen else DEFAULT_ENV_FILE), **os.environ}
+    base = Path(chosen) if chosen else DEFAULT_ENV_FILE
+    values = read_env_file(base)
+    # The profile may be chosen once and for all in the base file. A MINELEDGER_PROFILE environment variable
+    # overrides that for one terminal, and `local` (or empty) there means "no profile: the local database".
+    profile = os.environ.get("MINELEDGER_PROFILE", values.get("MINELEDGER_PROFILE", "")).strip()
+    if profile and profile != "local":
+        if not profile.replace("-", "").replace("_", "").isalnum():
+            raise SettingsError("MINELEDGER_PROFILE must be a simple name such as supabase")
+        overlay = base.with_name(f"{base.name}.{profile}")
+        if not overlay.is_file():
+            raise SettingsError(f"MINELEDGER_PROFILE={profile} needs the file {overlay}, which does not exist")
+        values.update(read_env_file(overlay))
+    return {**values, **os.environ}
+
+
+def _database_url(value: str | None) -> str:
+    """Hosting dashboards give `postgresql://` or `postgres://`; this project's driver is psycopg 3."""
+    url = (value or "").strip() or DEFAULT_DATABASE_URL
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+def _backend_path(value: str | None) -> Path | None:
+    """A file setting. A relative path is relative to backend/, wherever the command is run from."""
+    if not (value or "").strip():
+        return None
+    path = Path(value.strip())
+    return path if path.is_absolute() else REPOSITORY_ROOT / "backend" / path
+
+
+def _whole_number(env: dict[str, str], name: str, default: int, low: int, high: int) -> int:
+    raw = (env.get(name) or "").strip()
+    if not raw:
+        return default
+    if not raw.isdigit() or not low <= int(raw) <= high:
+        raise SettingsError(f"{name} must be a whole number from {low} to {high}")
+    return int(raw)
 
 
 def get_settings() -> Settings:
     env = _environment()
     return Settings(
-        database_url=env.get("MINELEDGER_DATABASE_URL") or DEFAULT_DATABASE_URL,
+        database_url=_database_url(env.get("MINELEDGER_DATABASE_URL")),
         curriculum_path=Path(env.get("MINELEDGER_CURRICULUM_PATH") or BUNDLED_CURRICULUM),
         auth_issuer=env.get("MINELEDGER_AUTH_ISSUER") or None,
         auth_audience=env.get("MINELEDGER_AUTH_AUDIENCE") or None,
@@ -91,7 +147,47 @@ def get_settings() -> Settings:
         ),
         auth_client_id=env.get("MINELEDGER_AUTH_CLIENT_ID") or None,
         environment=(env.get("MINELEDGER_ENV") or "development").strip().lower(),
+        db_ssl_root_cert=_backend_path(env.get("MINELEDGER_DATABASE_SSL_ROOT_CERT")),
+        db_pooler=(env.get("MINELEDGER_DB_POOLER") or "session").strip().lower(),
+        db_connect_timeout=_whole_number(env, "MINELEDGER_DB_CONNECT_TIMEOUT", 10, 1, 120),
+        db_pool_size=_whole_number(env, "MINELEDGER_DB_POOL_SIZE", 5, 1, 50),
     )
+
+
+def database_is_local(url: str) -> bool:
+    """True for a database on this computer, where the connection never crosses a network."""
+    try:
+        host = make_url(url).host
+    except ArgumentError:
+        return False
+    return host is None or host in LOCAL_DATABASE_HOSTS
+
+
+def database_problems(settings: Settings, url: str | None = None) -> list[str]:
+    """What makes the database connection unusable or unsafe, in any environment.
+
+    A database on another machine must be reached over TLS with the server's certificate verified
+    against a known CA and its host name checked (`verify-full`). Encryption without verification would
+    hand the database password to anyone able to impersonate the server.
+    """
+    url = url or settings.database_url
+    problems = []
+    try:
+        parsed = make_url(url)
+    except ArgumentError:
+        return ["MINELEDGER_DATABASE_URL is not a valid database URL"]
+    if settings.db_pooler not in DB_POOLERS:
+        problems.append(f"MINELEDGER_DB_POOLER must be one of {', '.join(DB_POOLERS)}")
+    certificate = settings.db_ssl_root_cert
+    if certificate is not None and not certificate.is_file():
+        problems.append(f"MINELEDGER_DATABASE_SSL_ROOT_CERT is not a file: {certificate}")
+    verified_by_url = parsed.query.get("sslmode") == "verify-full" and bool(parsed.query.get("sslrootcert"))
+    if not database_is_local(url) and certificate is None and not verified_by_url:
+        problems.append(
+            "the database is on another machine, so its TLS certificate must be verified: set "
+            "MINELEDGER_DATABASE_SSL_ROOT_CERT to the provider's CA certificate file (see SUPABASE.md)"
+        )
+    return problems
 
 
 def production_problems(settings: Settings) -> list[str]:
@@ -117,4 +213,5 @@ def production_problems(settings: Settings) -> list[str]:
         else:
             if password == make_url(DEFAULT_DATABASE_URL).password:  # the same well-known password on another host
                 problems.append("MINELEDGER_DATABASE_URL uses the built-in development password")
+    problems.extend(problem for problem in database_problems(settings) if "not a valid database URL" not in problem)
     return problems

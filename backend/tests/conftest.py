@@ -10,7 +10,10 @@ from pathlib import Path
 # Tests must not depend on the developer's own settings: no backend/.env, and none of the variables a
 # real sign-in setup leaves in the environment. This runs before the application is imported.
 os.environ["MINELEDGER_ENV_FILE"] = ""
-for _name in [name for name in os.environ if name.startswith("MINELEDGER_AUTH_") or name == "MINELEDGER_ENV"]:
+for _name in [
+    name for name in os.environ
+    if name.startswith(("MINELEDGER_AUTH_", "MINELEDGER_DB_", "MINELEDGER_DATABASE_")) or name in ("MINELEDGER_ENV", "MINELEDGER_PROFILE")
+]:
     del os.environ[_name]
 
 import pytest  # noqa: E402
@@ -21,7 +24,7 @@ from sqlalchemy import Engine, inspect, make_url, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from mineledger_api.config import BUNDLED_CURRICULUM, DEFAULT_TEST_DATABASE_URL, REPOSITORY_ROOT
+from mineledger_api.config import BUNDLED_CURRICULUM, DEFAULT_TEST_DATABASE_URL, REPOSITORY_ROOT, database_is_local
 from mineledger_api.curriculum import load_file
 from mineledger_api.db import get_session, make_engine
 from mineledger_api.importer import import_curriculum
@@ -44,6 +47,8 @@ def database_url() -> str:
     name = make_url(TEST_DATABASE_URL).database or ""
     if not name.endswith("_test"):
         pytest.exit(f"Refusing to run destructive tests against {name!r}: the test database name must end in _test")
+    if not database_is_local(TEST_DATABASE_URL):
+        pytest.exit("Refusing to run destructive tests against a database on another machine: tests only ever use a local one")
     return TEST_DATABASE_URL
 
 

@@ -174,30 +174,13 @@ progress. Alex's rows stay in the development database; `mineledger list-users` 
 
 Automated: `.\.venv\Scripts\python -m pytest tests/test_progress.py`.
 
-## 5. Supabase compatibility
+## 5. Hosted PostgreSQL (Supabase)
 
-Nothing here has been connected to Supabase. The schema and code use only standard PostgreSQL: no
-extensions, UUIDs generated in Python, ordinary constraints, row locks and transactions. Migrations
-`0001`–`0003` are plain Alembic operations and need no changes.
-
-What moving to Supabase will need:
-
-- **Connection string.** Set `MINELEDGER_DATABASE_URL` to the Supabase URL with the
-  `postgresql+psycopg://` scheme and `?sslmode=require`.
-- **Which connection.** Use the direct connection or the session-mode pooler for the API, Alembic
-  and the importer. The transaction-mode pooler (port 6543) does not support prepared statements,
-  which psycopg uses automatically; using it would need `prepare_threshold=None` on the engine. The
-  row lock and the importer's advisory lock are both transaction-scoped and work in either mode.
-- **Close the Data API.** Supabase exposes tables in the `public` schema through its auto-generated
-  REST API, and row-level security is not enabled on tables created by migrations. Left as is, the
-  `questions` answer keys and every student's progress would be readable with the project's public
-  key. Before any data goes there, either disable the Data API for the project or enable row-level
-  security on every table with no policies (the backend connects as the table owner and is unaffected).
-  This is the one step that must not be skipped.
-- **Authentication stays in FastAPI.** Supabase Auth is not used and `users` remains the only user
-  table.
-- `docker-compose.yml` and `docker/initdb/` are local conveniences only; nothing in the application
-  depends on them. Tests need a database whose name ends in `_test`.
+The schema and code use only standard PostgreSQL, so submissions, credits, XP and idempotency behave
+the same on Supabase as locally. Setting up a project, the TLS and pooling settings, closing the Data
+API, the optional least-privilege role, copying existing progress, and backups are all in
+`SUPABASE.md`. Migration `0004` enables row-level security on these tables; a table added later must
+enable it too.
 
 ## 6. Minecraft integration
 

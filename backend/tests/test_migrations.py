@@ -74,7 +74,7 @@ def test_downgrade_to_base_and_upgrade_again(engine, database_url):
         command.upgrade(config, "head")
     assert set(inspect(engine).get_table_names()) == HEAD_TABLES
     with engine.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0003"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "0004"
 
 
 def test_answer_key_must_be_one_of_the_questions_own_options(imported):
@@ -135,3 +135,49 @@ def test_progress_tables_carry_their_integrity_constraints(engine):
         foreign = {(fk["constrained_columns"][0], fk["referred_table"]) for fk in inspector.get_foreign_keys(table)}
         assert ("user_id", "users") in foreign, table
         assert all(not column["nullable"] or column["name"] == "selected_option_id" for column in inspector.get_columns(table)), table
+
+
+def test_row_level_security_migration_changes_no_data_and_reverses_cleanly(engine, clean_db, database_url, bundled_document):
+    """0003 -> 0004 -> 0003 -> 0004 with curriculum, a user and progress present: every row survives each step."""
+    config = alembic_config(database_url)
+
+    def protected(connection) -> set[bool]:
+        return set(connection.execute(text(
+            "SELECT c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'public' AND c.relkind = 'r'"
+        )).scalars())
+
+    try:
+        command.downgrade(config, "0003")
+        with Session(engine) as session:
+            import_curriculum(session, bundled_document, "accounting_101", "test")
+            session.execute(text(
+                "INSERT INTO users (id, issuer, subject) VALUES ('6f1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b', 'https://idp.test', 'alex')"
+            ))
+            session.execute(text(
+                "INSERT INTO question_attempts (id, user_id, question_id, idempotency_key, mode, selected_option_id, status, "
+                "credit_earned, concept_completed, xp_awarded) VALUES ('7a1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b', "
+                "'6f1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b', 'inventory.shovels', 'migration-test-key-0001', 'graded', "
+                "'shovels.inventory_payable', 'correct', true, false, 0)"
+            ))
+            session.execute(text(
+                "INSERT INTO question_credits (user_id, question_id, attempt_id) VALUES "
+                "('6f1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b', 'inventory.shovels', '7a1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b')"
+            ))
+            session.commit()
+            before = snapshot(session)
+            rows = "SELECT * FROM users", "SELECT * FROM question_attempts", "SELECT * FROM question_credits"
+            progress_before = [session.execute(text(query)).all() for query in rows]
+            assert protected(session.connection()) == {False}
+
+        for revision, expected in (("0004", {True}), ("0003", {False}), ("head", {True})):
+            if revision == "0003":
+                command.downgrade(config, revision)
+            else:
+                command.upgrade(config, revision)
+            with Session(engine) as session:
+                assert protected(session.connection()) == expected, revision
+                assert snapshot(session) == before, revision
+                assert [session.execute(text(query)).all() for query in rows] == progress_before, revision
+    finally:
+        command.upgrade(config, "head")

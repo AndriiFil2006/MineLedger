@@ -49,8 +49,12 @@ before falling back. Use `127.0.0.1` for the API URL in the Minecraft config for
 
 Settings come from `MINELEDGER_*` environment variables, or from a git-ignored `backend/.env` file with
 the same names (copy `.env.example`). An environment variable overrides the file, and the defaults match
-`docker-compose.yml`. The file is read at start-up, so restart after editing it. To point at a
-different server:
+`docker-compose.yml`. The file is read at start-up, so restart after editing it.
+
+A hosted database (Supabase) is selected with `MINELEDGER_PROFILE=supabase` and its own git-ignored
+`backend/.env.supabase`; see [`SUPABASE.md`](SUPABASE.md). `mineledger check-database` reports, read-only,
+which database the current settings point at and whether it is migrated and private. A database on
+another machine is refused unless its TLS certificate is verified. To point at a different local server:
 
 ```powershell
 $env:MINELEDGER_DATABASE_URL = 'postgresql+psycopg://user:pass@host:5432/mineledger'
@@ -60,7 +64,7 @@ $env:MINELEDGER_DATABASE_URL = 'postgresql+psycopg://user:pass@host:5432/mineled
 
 ```powershell
 alembic upgrade head                  # creates the curriculum, users and progress tables
-alembic current                       # shows 0003 (head)
+alembic current                       # shows 0004 (head)
 alembic check                         # "No new upgrade operations detected." = models match migrations
 ```
 
@@ -246,7 +250,8 @@ Control tests switch each protection off and show the failure it prevents.
 
 | Path | Contents |
 | --- | --- |
-| `src/mineledger_api/` | App code: `models`, `curriculum`, `importer`, `grading`, `schemas`, `api`, `auth`, `users`, `progress`, `progress_api`, `cli` |
+| `src/mineledger_api/` | App code: `models`, `curriculum`, `importer`, `grading`, `schemas`, `api`, `auth`, `users`, `progress`, `progress_api`, `db`, `config`, `cli` |
 | `migrations/` | Alembic environment and versions |
 | `tests/` | pytest suite |
 | `docker/initdb/` | Creates the test database |
+| `docker/supabase/app_role.sql` | Optional least-privilege role for the running API (`SUPABASE.md`, section 5) |

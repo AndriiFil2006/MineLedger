@@ -27,8 +27,18 @@ public final class OnlineAssignmentScreen extends ScaledAppScreen {
     private final Runnable sessionListener = this::refresh;
     private final Runnable connectionListener = this::connectionChanged;
     private boolean building;
-    /** A reply slower than this shows "Sending your answer..."; a faster one replaces the question directly. */
-    private static final long SENDING_NOTICE_DELAY_MILLIS = 1000;
+    /**
+     * How long the window on screen is left exactly as it is while the server is asked for the next one.
+     * A hosted database answers in a few tenths of a second, so a normal reply replaces the current view
+     * directly, with no "loading" or "sending" view flashing in between. Only a slower reply shows one.
+     */
+    static final long QUIET_WAIT_MILLIS = 1000;
+    private static final long SENDING_NOTICE_DELAY_MILLIS = QUIET_WAIT_MILLIS;
+
+    /** An assignment that has been asked for and is loading behind the screen it was opened from. */
+    private record Pending(OnlineAssignmentScreen screen, net.minecraft.client.gui.screens.Screen from, long since) { }
+    private static Pending pending;
+    private final Runnable arrival = OnlineAssignmentScreen::showPendingIfLoaded;
     /** The phase the widgets on screen were built for. */
     private Phase builtPhase = Phase.LOADING;
     private long sendingSince = -1;
@@ -47,6 +57,47 @@ public final class OnlineAssignmentScreen extends ScaledAppScreen {
     }
 
     private static net.minecraft.client.Minecraft minecraft() { return net.minecraft.client.Minecraft.getInstance(); }
+
+    /**
+     * Opens an assignment without flashing a loading window: the progress is fetched while {@code from} stays
+     * on screen, and the assignment appears once it has something to show, or after {@link #QUIET_WAIT_MILLIS}
+     * with its loading view if the server is slow. {@code from} must call {@link #tickPending()} each tick.
+     */
+    static void open(net.minecraft.client.gui.screens.Screen from, MineLedgerScreen parent, AssignmentPreview content, boolean recharge) {
+        if (pending != null && pending.from() == from) return; // already opening: a second click starts nothing new
+        abandonPending();
+        OnlineAssignmentScreen screen = new OnlineAssignmentScreen(parent, content, recharge);
+        pending = new Pending(screen, from, System.currentTimeMillis());
+        screen.session.addListener(screen.arrival);
+        screen.session.open();
+    }
+
+    /** Shows the assignment being opened once it is due; forgets it if the player has gone somewhere else. */
+    static void tickPending() {
+        if (pending == null) return;
+        if (minecraft().gui.screen() != pending.from()) abandonPending();
+        else if (System.currentTimeMillis() - pending.since() >= QUIET_WAIT_MILLIS) showPending();
+    }
+
+    private static void showPendingIfLoaded() {
+        if (pending == null || pending.screen().session.phase() == Phase.LOADING) return;
+        if (minecraft().gui.screen() == pending.from()) showPending();
+        else abandonPending();
+    }
+
+    private static void showPending() {
+        Pending opening = pending;
+        pending = null;
+        opening.screen().session.removeListener(opening.screen().arrival);
+        minecraft().gui.setScreen(opening.screen());
+    }
+
+    private static void abandonPending() {
+        if (pending == null) return;
+        pending.screen().session.removeListener(pending.screen().arrival);
+        pending.screen().session.close();
+        pending = null;
+    }
 
     /** Results arrive on the client thread; only the screen currently shown is rebuilt. */
     private void refresh() {
@@ -68,6 +119,7 @@ public final class OnlineAssignmentScreen extends ScaledAppScreen {
     @Override
     public void tick() {
         super.tick();
+        tickPending();
         // A slow reply: now say that the answer is on its way.
         if (!building && sendingSince >= 0 && session.phase() == Phase.SUBMITTING && builtPhase != Phase.SUBMITTING && !waitingQuietly()) {
             rebuildWidgets();
@@ -186,8 +238,11 @@ public final class OnlineAssignmentScreen extends ScaledAppScreen {
                 .map(item -> item.correctAnswers() + "/" + item.requiredCorrectAnswers() + " correct").orElse("");
         String notice = session.notice().map(text -> text + "\n").orElse("");
         return switch (session.phase()) {
-            case SUBMITTING -> new Status(session.question().isPresent() ? "Sending your answer..." : "Checking your last answer...",
-                    notice + "Waiting for the MineLedger server. Your answer is locked until it replies.", AssignmentStyle.ACCENT);
+            // While an answer to the question on screen is being sent, the card keeps the question's own text (the
+            // default below), so a slow reply changes only the button and nothing moves.
+            case SUBMITTING -> session.question().isPresent() ? questionStatus(concept, mastery, notice)
+                    : new Status("Checking your last answer...",
+                            notice + "Waiting for the MineLedger server. Your answer is locked until it replies.", AssignmentStyle.ACCENT);
             case UNRESOLVED -> new Status(session.trouble() == Trouble.SIGN_IN_NEEDED ? "Sign-in needed" : "Outcome unknown",
                     session.message().orElse(""), AssignmentStyle.WARNING);
             case FEEDBACK -> {
@@ -202,14 +257,18 @@ public final class OnlineAssignmentScreen extends ScaledAppScreen {
                 }
                 yield new Status(heading, result.feedback(), result.correct() ? AssignmentStyle.SUCCESS : AssignmentStyle.WARNING);
             }
-            default -> session.recharge()
-                    ? new Status("Practice only  ·  " + session.practiceReviewed() + "/" + session.practiceTotal() + " reviewed",
-                            notice + "Graded by the MineLedger server. Missed questions return later. No XP or mastery credits are awarded.",
-                            AssignmentStyle.ACCENT)
-                    : new Status("Your next step  ·  " + mastery,
-                            notice + "Select one answer. The MineLedger server grades it and records your progress."
-                                    + required(concept), AssignmentStyle.ACCENT);
+            default -> questionStatus(concept, mastery, notice);
         };
+    }
+
+    private Status questionStatus(ConceptDetail concept, String mastery, String notice) {
+        return session.recharge()
+                ? new Status("Practice only  ·  " + session.practiceReviewed() + "/" + session.practiceTotal() + " reviewed",
+                        notice + "Graded by the MineLedger server. Missed questions return later. No XP or mastery credits are awarded.",
+                        AssignmentStyle.ACCENT)
+                : new Status("Your next step  ·  " + mastery,
+                        notice + "Select one answer. The MineLedger server grades it and records your progress."
+                                + required(concept), AssignmentStyle.ACCENT);
     }
 
     /** How many correct answers the server asks for, in its own number rather than the offline default. */
@@ -256,7 +315,7 @@ public final class OnlineAssignmentScreen extends ScaledAppScreen {
             }
             case COMPLETED -> {
                 addRenderableWidget(Button.builder(Component.literal("Recharge Practice"), button ->
-                        minecraft.gui.setScreen(new OnlineAssignmentScreen(parent, session.content(), true))).bounds(second, y, width, 20).build());
+                        open(this, parent, session.content(), true)).bounds(second, y, width, 20).build());
                 addRenderableWidget(Button.builder(Component.literal("Assignments"), button -> onClose())
                         .bounds(right - width, y, width, 20).build());
             }

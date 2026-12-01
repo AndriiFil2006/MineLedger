@@ -137,6 +137,7 @@ literals. Read `CURRICULUM_ARCHITECTURE.md` for schema, references, backend impo
 | Game sign-in, tokens, loopback callback | `backend/AUTHENTICATION.md` (Auth0 setup in section 4, manual test in section 8); `src/main/java/com/mineledger/backend/auth/` (`SignInManager` state machine, `OidcHttpClient`, `LoopbackCallbackServer`, `Pkce`, `IdToken`, `RefreshTokenStore`, `AccountApi`); client `BackendRuntime.account()` and the Account section of Settings in `MineLedgerScreen`; tests in `src/test/java/com/mineledger/backend/auth/` (`SignInFlowTest` runs the whole flow over real HTTP against a stand-in provider) |
 | Online assignments, pending answers, server progress in the game | `ONLINE_ASSIGNMENTS.md` (includes the manual test); `src/main/java/com/mineledger/backend/online/` (`OnlineAssignmentSession`, `PendingSubmission`, `Authorized`, `RemoteProgress`, `ProgressApi`, `ServerProgressView`); `BackendClient.progress`/`submit`; client `OnlineAssignmentScreen`, `BackendRuntime.tokens()`/`progressApi()`; tests in `src/test/java/com/mineledger/backend/online/` (`FakeServer` follows the server's rules; `LiveServerSessionTest` runs against a real server when `MINELEDGER_LIVE_URL`/`MINELEDGER_LIVE_TOKEN` are set) |
 | Java client / submission and progress response contract | `shared/fixtures/api_progress/` (real bodies, volatile fields fixed), kept true by `backend/tests/test_progress_contract.py` and parsed by `OnlineProgressJsonTest`; regenerate with `MINELEDGER_WRITE_FIXTURES=1` |
+| Hosted PostgreSQL (Supabase), TLS, pooling, row-level security | `backend/SUPABASE.md`; `backend/src/mineledger_api/config.py` (`database_problems`, profiles) and `db.py` (`make_engine` builds every engine: timeouts, `verify-full`, session/transaction pooler modes); migration `0004` enables row-level security on every table, and each new table must do the same in its own migration; `cli.py` `check-database`; `backend/docker/supabase/app_role.sql`; tests in `backend/tests/test_database.py` |
 | Backend submissions, mastery, XP, Recharge, progress API | `backend/PROGRESS.md`; `backend/src/mineledger_api/progress.py` (rules, transaction, derived state), `progress_api.py` (routes), `models.QuestionAttempt`/`QuestionCredit`/`ConceptCompletion`, migration `0003`; tests in `backend/tests/test_progress.py`; `python -m tests.dev_idp` is a local-only identity provider for manual testing |
 | Connection modes, Settings tab, HTTP client, remote browsing | `BACKEND_MODE.md`; `src/main/java/com/mineledger/backend/` (`BackendConfig` parse/migrate/save, `ConnectionManager` state machine and compatibility check, `BackendClient`, `BackendJson`, `RemoteCurriculum` DTOs, `RemoteCurriculumBrowser`); client `BackendRuntime`, `screen/RemoteCourseBrowser`, connection/Settings code in `MineLedgerScreen`; tests in `src/test/java/com/mineledger/backend/` (`FakeBackend` doubles and a loopback test server, no running backend needed) |
 | Java client / API response contract | `shared/fixtures/api_responses/` (real GET bodies + `manifest.json`), checked by `backend/tests/test_api_contract.py` and parsed by the Java backend tests; regenerate from a running backend after intentional API or curriculum changes |
@@ -179,8 +180,13 @@ docker compose up -d --wait            # PostgreSQL 17 on 127.0.0.1:5433 (+ mine
 ```
 
 Backend settings are `MINELEDGER_*` environment variables, with a git-ignored `backend/.env` filling in any
-that are unset (the developer's Auth0 values live there). pytest ignores both the file and any
-`MINELEDGER_AUTH_*` variables. Never commit `backend/.env` or put its values in tracked files.
+that are unset (the developer's Auth0 values live there). `MINELEDGER_PROFILE=supabase` also loads the
+git-ignored `backend/.env.supabase`, which is the only place a hosted database URL or password may live;
+without it every command uses local Docker. pytest ignores the files and every `MINELEDGER_AUTH_*`,
+`MINELEDGER_DB_*`, `MINELEDGER_DATABASE_*` and profile variable, and refuses any non-local database.
+Never commit `.env*` files (except `.env.example`) or `backend/certs/`, never print a database URL (use
+`describe_database`), and never run `alembic`, the importer or any write against a hosted database unless
+the user asked for exactly that. `mineledger check-database` is read-only and safe to run anywhere.
 
 Editing curriculum JSON or the shared grading fixture affects both the Gradle build and the pytest suite;
 run both. Add schema changes as new Alembic revisions, never by editing `0001`.

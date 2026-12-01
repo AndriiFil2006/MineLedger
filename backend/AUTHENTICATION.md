@@ -294,7 +294,7 @@ has is the database URL.
 | --- | --- | --- |
 | Who is answered | This computer only. Any other address, or any request that came through a proxy, gets 403 | Everyone |
 | Public stateless grader (`POST /questions/{id}/grade`) | On | **Off** (403) |
-| Start-up checks | None | Refuses to start unless issuer, audience and client ID are set, the issuer (and JWKS URL) are https, and the database URL is not the built-in development one |
+| Start-up checks | None | Refuses to start unless issuer, audience and client ID are set, the issuer (and JWKS URL) are https, the database URL is not the built-in development one, and a database on another machine is reached over verified TLS (`SUPABASE.md`) |
 
 The public grader tells anyone the correct answer, which defeats official submissions. It therefore
 exists only where nobody but the developer can reach it. A development server that is put on a network

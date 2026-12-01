@@ -57,7 +57,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     private RemoteCurriculumBrowser remote;
     private boolean building;
     /** A page load slower than this shows "Loading..."; a faster one replaces the current page directly. */
-    private static final long LOADING_NOTICE_DELAY_MILLIS = 300;
+    private static final long LOADING_NOTICE_DELAY_MILLIS = OnlineAssignmentScreen.QUIET_WAIT_MILLIS;
     private long remoteLoadingSince = -1;
     private boolean loadingNoticeShown;
     private int left;
@@ -160,6 +160,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     @Override
     public void tick() {
         super.tick();
+        OnlineAssignmentScreen.tickPending();
         if (!loadingNoticeShown && loadingNoticeDue()) rebuildWidgets();
     }
 
@@ -271,7 +272,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         }
 
         @Override public void start(com.mineledger.backend.RemoteCurriculumBrowser.AssignmentPreview assignment) {
-            minecraft.gui.setScreen(new OnlineAssignmentScreen(MineLedgerScreen.this, assignment, false));
+            OnlineAssignmentScreen.open(MineLedgerScreen.this, MineLedgerScreen.this, assignment, false);
         }
     };
 

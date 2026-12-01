@@ -5,3 +5,7 @@ __pycache__/
 .pytest_cache/
 .env
 .pytest-tmp/
+# Per-database settings (for example .env.supabase) and CA certificates stay on this computer.
+.env.*
+!.env.example
+certs/

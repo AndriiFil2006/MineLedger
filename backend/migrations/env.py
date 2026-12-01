@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
 
 from mineledger_api.config import get_settings
+from mineledger_api.db import describe_database, make_engine
 from mineledger_api.models import Base
 
 config = context.config
@@ -28,7 +29,8 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    engine = create_engine(_url(), poolclass=pool.NullPool)
+    engine = make_engine(_url(), pooled=False)  # the same timeout and TLS rules as the API
+    logging.getLogger("alembic.runtime.migration").info("Database: %s", describe_database(_url()))
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():
