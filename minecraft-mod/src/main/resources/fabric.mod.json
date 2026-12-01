@@ -11,7 +11,7 @@
 		"homepage": "https://github.com/AndriiFil2006/MineLedger",
 		"sources": "https://github.com/AndriiFil2006/MineLedger"
 	},
-	"license": "All-Rights-Reserved",
+	"license": "PolyForm-Noncommercial-1.0.0",
 	"icon": "assets/mineledger/icon.png",
 	"environment": "*",
 	"entrypoints": {

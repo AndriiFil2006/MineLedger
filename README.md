@@ -358,9 +358,14 @@ All of the following are planned and **not yet implemented**:
 
 ## License
 
-Copyright (c) 2026 Andrii Fil. All rights reserved. MineLedger is proprietary: the source is visible for
-evaluation and reference, but no license to use, copy, modify or distribute it is granted without
-written permission. See [`LICENSE`](LICENSE).
+MineLedger is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+- **You may** download it, run it, study it, modify it and share it for any noncommercial purpose,
+  including personal use, research and use by schools and other educational institutions.
+- **You may not** use it commercially, for example by selling it or a product built on it.
+- Keep the copyright notice and the license with any copy you pass on.
+
+Copyright (c) 2026 Andrii Fil. For commercial licensing, get in touch through the repository.
 
 Minecraft is a trademark of Mojang Studios. MineLedger is an independent project and is not affiliated
 with or endorsed by Mojang or Microsoft.
