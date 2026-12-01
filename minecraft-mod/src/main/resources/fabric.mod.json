@@ -3,15 +3,15 @@
 	"id": "mineledger",
 	"version": "${version}",
 	"name": "MineLedger",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "Learn introductory accounting inside Minecraft. Place a MineLedger Computer, open MineOS, and work through courses, concept mastery and journal entries, offline or graded by a MineLedger server.",
 	"authors": [
-		"Me!"
+		"Andrii Fil"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
+		"homepage": "https://github.com/AndriiFil2006/MineLedger",
+		"sources": "https://github.com/AndriiFil2006/MineLedger"
 	},
-	"license": "CC0-1.0",
+	"license": "All-Rights-Reserved",
 	"icon": "assets/mineledger/icon.png",
 	"environment": "*",
 	"entrypoints": {
