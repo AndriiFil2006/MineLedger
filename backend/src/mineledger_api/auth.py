@@ -42,6 +42,7 @@ CLOCK_SKEW_SECONDS = 30
 MAX_TOKEN_LENGTH = 8192
 MAX_SUBJECT_LENGTH = 255
 HTTP_TIMEOUT_SECONDS = 5.0
+MAX_USERINFO_BYTES = 64 * 1024
 
 
 class InvalidToken(Exception):
@@ -58,8 +59,8 @@ class Identity:
     subject: str
 
 
-def discover_jwks_url(issuer: str, timeout: float = HTTP_TIMEOUT_SECONDS) -> str:
-    """Read `jwks_uri` from the provider's OpenID Connect discovery document."""
+def _discovery_document(issuer: str, timeout: float) -> dict:
+    """The provider's OpenID Connect discovery document, accepted only if it names this issuer."""
     url = issuer.rstrip("/") + "/.well-known/openid-configuration"
     if urlparse(url).scheme not in ("http", "https"):
         raise AuthUnavailable("The issuer must be an http(s) URL")
@@ -68,9 +69,75 @@ def discover_jwks_url(issuer: str, timeout: float = HTTP_TIMEOUT_SECONDS) -> str
             document = json.load(response)
     except (OSError, ValueError) as error:
         raise AuthUnavailable("The identity provider's discovery document could not be read") from error
-    if not isinstance(document, dict) or document.get("issuer") != issuer or not isinstance(document.get("jwks_uri"), str):
+    if not isinstance(document, dict) or document.get("issuer") != issuer:
+        raise AuthUnavailable("The identity provider's discovery document does not match the configured issuer")
+    return document
+
+
+def discover_jwks_url(issuer: str, timeout: float = HTTP_TIMEOUT_SECONDS) -> str:
+    """Read `jwks_uri` from the provider's OpenID Connect discovery document."""
+    document = _discovery_document(issuer, timeout)
+    if not isinstance(document.get("jwks_uri"), str):
         raise AuthUnavailable("The identity provider's discovery document does not match the configured issuer")
     return document["jwks_uri"]
+
+
+def discover_userinfo_url(issuer: str, timeout: float = HTTP_TIMEOUT_SECONDS) -> str:
+    """Read `userinfo_endpoint` from the discovery document. An https issuer must name an https endpoint."""
+    endpoint = _discovery_document(issuer, timeout).get("userinfo_endpoint")
+    scheme = urlparse(endpoint).scheme if isinstance(endpoint, str) else ""
+    if scheme not in ("http", "https") or (issuer.startswith("https://") and scheme != "https"):
+        raise AuthUnavailable("The identity provider does not publish a usable userinfo endpoint")
+    return endpoint
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the user's access token to wherever it points, so none is followed."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_userinfo_opener = urllib.request.build_opener(_NoRedirects)
+
+
+class UserInfoClient:
+    """Asks the identity provider about the person an access token belongs to (OpenID Connect UserInfo).
+
+    This is the only trusted source of a user's name and verified email: the access token itself carries
+    neither, and nothing a client sends about them is believed. The token is sent only to the endpoint the
+    configured issuer publishes, and the answer is accepted only if it is about the same subject.
+    """
+
+    def __init__(self, issuer: str, userinfo_url: str | None = None, timeout: float = HTTP_TIMEOUT_SECONDS) -> None:
+        self.issuer = issuer
+        self._url = userinfo_url
+        self._timeout = timeout
+        self._lock = threading.Lock()
+
+    def _endpoint(self) -> str:
+        with self._lock:
+            if self._url is None:
+                self._url = discover_userinfo_url(self.issuer, self._timeout)
+            return self._url
+
+    def fetch(self, token: str, subject: str) -> dict:
+        """The provider's claims about `subject`. Raises `AuthUnavailable` if they cannot be had or trusted."""
+        request = urllib.request.Request(  # noqa: S310 - the endpoint's scheme is checked at discovery
+            self._endpoint(), headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        )
+        try:
+            with _userinfo_opener.open(request, timeout=self._timeout) as response:
+                body = response.read(MAX_USERINFO_BYTES + 1)
+            if len(body) > MAX_USERINFO_BYTES:
+                raise ValueError("oversized")
+            claims = json.loads(body)
+        except (OSError, ValueError) as error:
+            raise AuthUnavailable("The identity provider did not describe this user") from error
+        # OpenID Connect Core 5.3.2: an answer about a different subject must not be used.
+        if not isinstance(claims, dict) or claims.get("sub") != subject:
+            raise AuthUnavailable("The identity provider described a different user")
+        return claims
 
 
 class TokenVerifier:
@@ -137,6 +204,15 @@ def get_token_verifier() -> TokenVerifier | None:
     return TokenVerifier(settings.auth_issuer, settings.auth_audience, settings.auth_algorithms, settings.auth_jwks_url)
 
 
+@lru_cache(maxsize=1)
+def get_userinfo_client() -> UserInfoClient | None:
+    """The process-wide UserInfo client, or None while authentication is not configured."""
+    settings = get_settings()
+    if not (settings.auth_issuer and settings.auth_audience):
+        return None
+    return UserInfoClient(settings.auth_issuer)
+
+
 _bearer = HTTPBearer(auto_error=False, description="An access token from the configured OpenID Connect provider")
 
 
@@ -182,6 +258,30 @@ def require_role(role: str) -> Callable[[User], User]:
 
 StudentUser = Annotated[User, Depends(require_role(ROLE_STUDENT))]
 TeacherUser = Annotated[User, Depends(require_role(ROLE_TEACHER))]
+
+def provider_claims(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    user: CurrentUser,
+    client: Annotated[UserInfoClient | None, Depends(get_userinfo_client)],
+) -> Callable[[], dict | None]:
+    """A lookup of what the identity provider says about the caller, made only if a handler calls it.
+
+    It returns None when the provider cannot be asked or its answer cannot be trusted. Profile data is
+    optional, so that is never an error for the request; the caller is already authenticated either way.
+    """
+
+    def lookup() -> dict | None:
+        if client is None or credentials is None:
+            return None
+        try:
+            return client.fetch(credentials.credentials, user.subject)
+        except AuthUnavailable:
+            return None
+
+    return lookup
+
+
+ProviderClaims = Annotated[Callable[[], dict | None], Depends(provider_claims)]
 
 AUTH_ERRORS = {
     401: {"description": "Missing, malformed, expired or otherwise invalid access token"},

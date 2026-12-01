@@ -62,8 +62,12 @@ public final class SignInManager {
     /** {@code displayName} comes from the identity provider and is for display only. */
     public record Account(RemoteUser user, Optional<String> displayName) { }
 
-    /** {@code openid} and {@code profile} for the display name, {@code offline_access} for a refresh token. */
-    static final String SCOPE = "openid profile offline_access";
+    /**
+     * {@code openid} and {@code profile} for the display name, {@code offline_access} for a refresh token.
+     * {@code email} lets the MineLedger server ask the sign-in service for a verified address; the game
+     * itself never reads, shows from a token, or stores one.
+     */
+    static final String SCOPE = "openid profile email offline_access";
     static final long BROWSER_TIMEOUT_MILLIS = 5 * 60_000;
     /** An access token this close to expiry is renewed before it is used. */
     static final long REFRESH_BEFORE_EXPIRY_MILLIS = 60_000;

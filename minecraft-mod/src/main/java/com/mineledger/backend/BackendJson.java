@@ -22,6 +22,7 @@ import com.mineledger.backend.RemoteCurriculum.*;
 import com.mineledger.backend.auth.AccountApi.RemoteUser;
 import com.mineledger.backend.auth.AccountApi.Role;
 import com.mineledger.backend.auth.AuthSettings;
+import com.mineledger.backend.online.RemoteProfile;
 import com.mineledger.backend.online.RemoteProgress;
 import com.mineledger.education.lesson.ConceptLesson;
 
@@ -148,6 +149,19 @@ public final class BackendJson {
             default -> throw bad("\"role\" must be student or teacher");
         };
         return new RemoteUser(id, role);
+    }); }
+
+    /**
+     * The signed-in person's profile. Text is reduced to one plain line, since a name is chosen by a person.
+     * A profile the server calls complete must have a name; anything else is refused rather than guessed.
+     */
+    public static RemoteProfile profile(String body) { return parse(body, "profile", root -> {
+        JsonObject o = object(root, "profile");
+        Optional<String> name = nullableText(o, "display_name").map(RemoteProfile::plain).filter(text -> !text.isEmpty());
+        boolean completed = flag(o, "onboarding_completed");
+        if (completed && name.isEmpty()) throw bad("a completed profile must have a display name");
+        return new RemoteProfile(name, nullableText(o, "verified_email").map(RemoteProfile::plain).filter(text -> !text.isEmpty()),
+                completed, nullableText(o, "suggested_display_name").map(RemoteProfile::plain).filter(text -> !text.isEmpty()));
     }); }
 
     /** {@code GET /api/v1/progress}: the student's official XP and progress, as the server computed them. */

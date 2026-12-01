@@ -2,6 +2,7 @@
 
 Milestone 13A added verified sign-in on the backend, a server-side user record, and student/teacher
 roles. Milestone 13C adds real development authentication with Auth0 and sign-in from Minecraft.
+Milestone 14A adds profiles and first-login onboarding, described in `PROFILES.md`.
 There is still no teacher portal.
 
 ## 1. Architecture
@@ -69,7 +70,9 @@ and touches nothing else. `0001` is unchanged.
 | `created_at` | timestamptz | First sign-in |
 | `role_changed_at` | timestamptz, nullable | Last role change |
 
-No passwords, tokens, emails or names are stored. There are no progress or attempt tables.
+No passwords, tokens, emails or names are stored in `users`. A display name and an optional
+provider-verified email live in `user_profiles` (migration `0005`, `PROFILES.md`); progress has its own
+tables (`PROGRESS.md`).
 `alembic downgrade 0001` drops `users` only. A test migrates 0001 → 0002 → 0001 → 0002 with the
 curriculum imported and checks every curriculum row after each step.
 
@@ -97,6 +100,7 @@ curriculum imported and checks every curriculum row after each step.
 | Method and path | Who | Returns |
 | --- | --- | --- |
 | `GET /api/v1/users/me` | any signed-in user | `{id, role, created_at}` for the caller |
+| `GET`, `PUT /api/v1/users/me/profile` | any signed-in user | the caller's own profile; the only write, and it accepts a display name and nothing else (`PROFILES.md`) |
 | `GET /api/v1/auth/student-check` | students only | the same body; exists to prove role enforcement |
 | `GET /api/v1/auth/teacher-check` | teachers only | the same body |
 | `GET /api/v1/auth/config` | anyone | `{enabled, issuer, audience, client_id}`: what a client needs to start a sign-in. Nothing secret |
@@ -105,7 +109,7 @@ The curriculum endpoints remain public and ignore the `Authorization` header. Th
 public in development mode only (section 7).
 
 **Horizontal access.** No endpoint accepts a user ID, so a caller can only ever read their own
-record. There are no per-teacher resources yet. When they arrive (classes, rosters, student results),
+record and write their own profile. There are no per-teacher resources yet. When they arrive (classes, rosters, student results),
 each query must filter by the authenticated teacher's `id`; being a teacher must not be enough to
 read another teacher's class.
 
@@ -196,7 +200,9 @@ never creates one.
 
 A user cannot promote themselves because nothing they control is consulted: role-like claims in a
 token (`role`, `roles`, `groups`, `scope`, `permissions`, custom claims), query parameters, headers and
-request bodies are all ignored, and there is no write endpoint. Tests cover each of these.
+request bodies are all ignored, and no endpoint writes a role. The one write under `/users`, the
+profile, refuses any body field other than `display_name`, so a role or account type cannot even be
+submitted. Tests cover each of these.
 
 ## 6. Minecraft sign-in
 
@@ -212,7 +218,9 @@ No password is ever typed into Minecraft.
 1. The mod asks the backend for `/api/v1/auth/config`, then reads the provider's discovery document
    and checks that it names the same issuer.
 2. It starts a listener on `127.0.0.1` (first free port of 47821–47823), generates a PKCE verifier,
-   a `state` and a `nonce`, and opens `/authorize` in the browser with `prompt=login`.
+   a `state` and a `nonce`, and opens `/authorize` in the browser with `prompt=login` and the scopes
+   `openid profile email offline_access`. `email` is there so the server can ask the provider for a
+   verified address (`PROFILES.md`, section 5); the game never reads one from a token.
 3. The browser is redirected to `http://127.0.0.1:<port>/callback?code=...&state=...`. The listener
    accepts only a `GET /callback` carrying this attempt's `state`, answers with a plain page, and closes.
 4. The mod exchanges the code and the verifier at the token endpoint. No client secret is involved.
@@ -225,7 +233,7 @@ No password is ever typed into Minecraft.
 
 | Token | Kept where | Sent to |
 | --- | --- | --- |
-| Access token | Memory only | The MineLedger server, as `Authorization: Bearer`, on `/users/me` only |
+| Access token | Memory only | The MineLedger server only, as `Authorization: Bearer` on authenticated requests. The server presents it to the provider's UserInfo endpoint when it needs profile details |
 | Refresh token | Memory, and `<game dir>/mineledger/session.json` | Auth0's token and revocation endpoints only |
 | ID token | Not kept; only the display name is | Nowhere |
 
@@ -265,8 +273,8 @@ grading, local XP and Recharge do not involve the account at all. Losing the con
 in changes nothing about the account. **Local XP is never sent to, merged with, or converted into
 server XP**; the sign-in code has no access to local progress, and a test enforces that.
 
-The mod still does not submit answers or read server progress. That is the next step (`PROGRESS.md`,
-section 6).
+Answer submission and server progress are described in `../minecraft-mod/ONLINE_ASSIGNMENTS.md`, and
+the profile setup that follows a first sign-in in `PROFILES.md`.
 
 ## 7. Configuration
 

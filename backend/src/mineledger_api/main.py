@@ -22,6 +22,7 @@ from .auth import TokenVerifier
 from .auth import router as auth_router
 from .config import ENVIRONMENTS, Settings, get_settings, production_problems
 from .db import describe_database
+from .profile_api import router as profile_router
 from .progress_api import router as progress_router
 
 # "testclient" is the peer address Starlette's in-process TestClient reports; no network peer can have it.
@@ -52,7 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         description=(
             "Curated MineLedger curriculum imported from the versioned JSON bundle. Curriculum is public. "
-            "`/users/me`, student submissions and progress need a bearer access token from the configured "
+            "`/users/me`, profiles, student submissions and progress need a bearer access token from the configured "
             "OpenID Connect provider. The public stateless grader exists in development mode only."
         ),
     )
@@ -89,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(router)
     app.include_router(auth_router)
+    app.include_router(profile_router)
     app.include_router(progress_router)
     return app
 

@@ -110,7 +110,7 @@ public class SignInManagerTest {
         assertEquals(FakeAuth.CLIENT_ID, query.get("client_id"));
         assertEquals(FakeAuth.AUDIENCE, query.get("audience"));
         assertEquals(FakeAuth.Receiver.REDIRECT.toString(), query.get("redirect_uri"));
-        assertEquals("openid profile offline_access", query.get("scope"));
+        assertEquals("openid profile email offline_access", query.get("scope"));
         assertEquals("S256", query.get("code_challenge_method"));
         assertEquals("login", query.get("prompt"));
         assertEquals(receiver.state(), query.get("state"));

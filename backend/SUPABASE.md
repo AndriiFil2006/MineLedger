@@ -113,7 +113,7 @@ name verified", and one problem: no migrations have been applied. Nothing has be
 .\.venv\Scripts\mineledger check-database
 ```
 
-Expect migrations `0004 (up to date)`, row-level security on all 16 tables, "role anon can read no
+Expect migrations `0005 (up to date)`, row-level security on all 17 tables, "role anon can read no
 rows of the private tables" (and the same for `authenticated`), 1 course and 9 questions, and
 `OK: nothing needs attention.` The command acts as each Data API role and really tries to read the
 answer keys, users, attempts, credits and completions; exit code 5 means something is exposed.

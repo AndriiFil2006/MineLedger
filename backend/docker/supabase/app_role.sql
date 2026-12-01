@@ -6,7 +6,7 @@
 --
 -- The owner keeps running migrations, the curriculum import and the `mineledger` user commands.
 -- The API, connecting as mineledger_app, can then do only what serving students needs:
---   read the curriculum; create and lock user rows; append attempts, credits and completions.
+--   read the curriculum; create and lock user rows; save profiles; append attempts, credits and completions.
 -- It cannot delete or rewrite progress, change the curriculum, or alter or drop any table.
 
 DO $$
@@ -27,6 +27,9 @@ GRANT SELECT ON curriculum_bundles, courses, units, assignments, concepts, quest
 -- UPDATE) while a submission is processed. Role changes are made by the owner through the CLI.
 GRANT SELECT, INSERT, UPDATE ON users TO mineledger_app;
 
+-- Profiles: a user's own display name and provider-verified email, written at onboarding and on edit.
+GRANT SELECT, INSERT, UPDATE ON user_profiles TO mineledger_app;
+
 -- Progress: append only.
 GRANT SELECT, INSERT ON question_attempts, question_credits, concept_completions TO mineledger_app;
 
@@ -40,7 +43,7 @@ BEGIN
     FOREACH name IN ARRAY ARRAY[
         'curriculum_bundles', 'courses', 'units', 'assignments', 'concepts', 'questions', 'answer_options',
         'journal_labs', 'journal_account_choices', 'concept_lessons', 'lesson_worked_examples',
-        'users', 'question_attempts', 'question_credits', 'concept_completions'
+        'users', 'user_profiles', 'question_attempts', 'question_credits', 'concept_completions'
     ]
     LOOP
         EXECUTE format('DROP POLICY IF EXISTS mineledger_app_access ON %I', name);

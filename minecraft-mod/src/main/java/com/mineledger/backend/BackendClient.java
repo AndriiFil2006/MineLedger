@@ -21,7 +21,9 @@ import java.util.function.Function;
 import com.mineledger.backend.RemoteCurriculum.*;
 import com.mineledger.backend.auth.AccountApi;
 import com.mineledger.backend.auth.AuthSettings;
+import com.mineledger.backend.online.ProfileApi;
 import com.mineledger.backend.online.ProgressApi;
+import com.mineledger.backend.online.RemoteProfile;
 import com.mineledger.backend.online.RemoteProgress;
 
 /**
@@ -29,7 +31,7 @@ import com.mineledger.backend.online.RemoteProgress;
  * Requests and response parsing run on two daemon worker threads. Redirects are not followed, so an
  * {@code Authorization} header can never be forwarded to another host. Nothing here logs.
  */
-public final class BackendClient implements CurriculumApi, AccountApi, ProgressApi, AutoCloseable {
+public final class BackendClient implements CurriculumApi, AccountApi, ProgressApi, ProfileApi, AutoCloseable {
     static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
     private static final AtomicInteger THREADS = new AtomicInteger();
 
@@ -70,7 +72,7 @@ public final class BackendClient implements CurriculumApi, AccountApi, ProgressA
 
     @Override public CompletableFuture<Optional<AuthSettings>> authSettings() { return get("/api/v1/auth/config", BackendJson::authSettings); }
 
-    /** The only request that carries a credential: the access token, to the configured server and nowhere else. */
+    /** Like every authenticated request here, this carries the access token to the configured server and nowhere else. */
     @Override public CompletableFuture<RemoteUser> me(String accessToken) {
         if (accessToken == null || accessToken.isBlank()) return CompletableFuture.failedFuture(new IllegalArgumentException("An access token is required"));
         return get("/api/v1/users/me", accessToken, BackendJson::user);
@@ -82,7 +84,7 @@ public final class BackendClient implements CurriculumApi, AccountApi, ProgressA
     }
 
     /**
-     * The only request that changes anything on the server. The idempotency key travels as a header, so
+     * The request that records an answer on the server. The idempotency key travels as a header, so
      * sending this exact request again can never record or reward the answer a second time.
      */
     @Override public CompletableFuture<RemoteProgress.SubmissionResult> submit(String accessToken, String questionId, String optionId,
@@ -99,6 +101,29 @@ public final class BackendClient implements CurriculumApi, AccountApi, ProgressA
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
             revision.ifPresent(value -> request.header("X-Curriculum-Revision", value));
             return send(request, accessToken, BackendJson::submissionResult);
+        } catch (RuntimeException exception) {
+            return CompletableFuture.failedFuture(BackendException.from(exception));
+        }
+    }
+
+    @Override public CompletableFuture<RemoteProfile> profile(String accessToken) {
+        if (blank(accessToken)) return CompletableFuture.failedFuture(new IllegalArgumentException("An access token is required"));
+        return get("/api/v1/users/me/profile", accessToken, BackendJson::profile);
+    }
+
+    /**
+     * Saves the caller's own display name. The body holds that one field: there is no user ID, role or email
+     * to send, so none can be claimed. A PUT, so repeating it after a lost reply changes nothing further.
+     */
+    @Override public CompletableFuture<RemoteProfile> saveProfile(String accessToken, String displayName) {
+        if (blank(accessToken) || blank(displayName)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("A token and a display name are required"));
+        }
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.addProperty("display_name", displayName);
+        try {
+            return send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/users/me/profile")).header("Content-Type", "application/json")
+                    .PUT(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)), accessToken, BackendJson::profile);
         } catch (RuntimeException exception) {
             return CompletableFuture.failedFuture(BackendException.from(exception));
         }

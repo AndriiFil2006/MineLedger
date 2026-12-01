@@ -16,7 +16,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, QueuePool
 
-from mineledger_api import cli, progress
+from mineledger_api import cli, profiles, progress
 from mineledger_api.auth import get_token_verifier
 from mineledger_api.config import (
     BUNDLED_CURRICULUM,
@@ -334,7 +334,7 @@ def test_every_table_has_row_level_security_and_no_policy_for_the_data_api(engin
             "WHERE n.nspname = 'public' AND c.relkind = 'r'"
         )).all())
         policies = connection.execute(text("SELECT count(*) FROM pg_policies WHERE schemaname = 'public'")).scalar_one()
-    assert len(tables) == 16
+    assert len(tables) == 17
     assert [name for name, protected in tables.items() if not protected] == [], "a new table needs ENABLE ROW LEVEL SECURITY in its migration"
     assert policies == 0
 
@@ -344,7 +344,7 @@ def test_the_data_api_roles_can_read_and_write_nothing_even_with_full_table_priv
     progress.submit_answer(session, get_or_create_user(session, "https://idp.test", "alex").id, SHOVELS, CORRECT[SHOVELS], new_key())
     with engine.connect() as connection:
         assert connection.execute(text("SELECT count(*) FROM questions")).scalar_one() == 9  # the owner sees everything
-        for table in ("questions", "answer_options", "users", "question_attempts", "question_credits", "concept_completions",
+        for table in ("questions", "answer_options", "users", "user_profiles", "question_attempts", "question_credits", "concept_completions",
                       "curriculum_bundles", "courses", "alembic_version"):
             assert as_role(connection, role, f"SELECT count(*) FROM {table}").scalar_one() == 0, table
         assert as_role(connection, role, "SELECT correct_option_id, explanation FROM questions").all() == []
@@ -361,8 +361,8 @@ def test_check_database_reports_a_healthy_private_database(engine, data_api_role
     assert cli.main(["check-database", "--database-url", database_url]) == 0
     output = capsys.readouterr().out
     assert "mineledger_test on 127.0.0.1:5433 as mineledger" in output
-    assert "Migrations: 0004 (up to date)" in output
-    assert "Row-level security: enabled on all 16 tables" in output
+    assert "Migrations: 0005 (up to date)" in output
+    assert "Row-level security: enabled on all 17 tables" in output
     assert "role anon can read no rows of the private tables" in output
     assert "role authenticated can read no rows of the private tables" in output
     assert "1 courses, 9 questions" in output
@@ -396,11 +396,11 @@ def test_check_database_says_what_is_missing_on_an_empty_database(engine, clean_
     try:
         command.downgrade(config, "base")
         assert cli.main(["check-database", "--database-url", database_url]) == 5
-        assert "migrations are at nothing, the code expects 0004" in capsys.readouterr().err
+        assert "migrations are at nothing, the code expects 0005" in capsys.readouterr().err
         command.upgrade(config, "0003")
         assert cli.main(["check-database", "--database-url", database_url]) == 5
         errors = capsys.readouterr().err
-        assert "migrations are at 0003, the code expects 0004" in errors and "row-level security is off for" in errors
+        assert "migrations are at 0003, the code expects 0005" in errors and "row-level security is off for" in errors
     finally:
         command.upgrade(config, "head")
     assert cli.main(["check-database", "--database-url", database_url]) == 0
@@ -441,7 +441,13 @@ def test_the_application_role_can_serve_students(app_role, session):
         second = progress.submit_answer(restricted, student, BOOKS, CORRECT[BOOKS], new_key())
         assert (first.attempt.credit_earned, second.attempt.concept_completed, second.total_xp) == (True, True, XP)
         assert len(progress.playable_assignments(restricted)) == 1
+        assert profiles.save_profile(restricted, student, "Least Privilege", {"email": "lp@school.example", "email_verified": True})
+        assert profiles.save_profile(restricted, student, "Renamed", None).verified_email == "lp@school.example"
+        with pytest.raises(ProgrammingError, match="permission denied"):
+            restricted.execute(text("DELETE FROM user_profiles"))
+        restricted.rollback()
     assert all_rows(session) == (2, 2, 1)
+    assert session.execute(text("SELECT display_name FROM user_profiles")).scalars().all() == ["Renamed"]
 
 
 @pytest.mark.parametrize("statement", [

@@ -1,4 +1,4 @@
-"""Relational curriculum tables, the `users` identity table (13A) and student progress tables (13B).
+"""Relational curriculum tables, the `users` identity table (13A), student progress tables (13B) and user profiles (14A).
 
 Text IDs from the curriculum JSON are primary keys. Reference arrays become `sort_order` positions.
 Every curated row records the `bundle_id` that imported it, so an import can only change its own rows.
@@ -280,6 +280,35 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     role_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+DISPLAY_NAME_MAX_LENGTH = 40
+EMAIL_MAX_LENGTH = 320
+
+
+class Profile(Base):
+    """What a person told MineLedger about themselves at onboarding: at most one row per user (14A).
+
+    Identity stays in `users` (`issuer` + `subject`); nothing here identifies an account or grants anything.
+    `verified_email` is only ever written from the identity provider's own answer, never from a request.
+    `onboarding_completed_at` being set is what "onboarded" means. Future school, classroom and enrollment
+    tables should reference `users.id`, as this one does.
+    """
+
+    __tablename__ = "user_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            f"display_name = btrim(display_name) AND char_length(display_name) BETWEEN 1 AND {DISPLAY_NAME_MAX_LENGTH}",
+            name="display_name_shape",
+        ),
+        CheckConstraint("verified_email IS NULL OR position('@' in verified_email) > 1", name="verified_email_shape"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(DISPLAY_NAME_MAX_LENGTH), nullable=False)
+    verified_email: Mapped[str | None] = mapped_column(String(EMAIL_MAX_LENGTH), index=True)
+    onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 MODE_GRADED = "graded"

@@ -74,6 +74,18 @@ including in Recharge. It returns to the same exercise state and never awards XP
   renews the token once and resends unchanged; 404/409/422 drop the answer and reload progress; an official
   question is never graded offline. Submissions carry `X-Curriculum-Revision` so changed content is refused.
   `ConceptProgressStripWidget` is shared by the offline and online windows; keep it data-only.
+- Profiles and onboarding (Milestone 14A): `user_profiles` (migration `0005`) holds a display name, an optional
+  provider-verified email and `onboarding_completed_at`, keyed by `users.id`; identity stays in `users` and the
+  subject is not copied. `GET`/`PUT /api/v1/users/me/profile` serve the caller only; the PUT body is
+  `display_name` and nothing else (extra fields are 422), saved as a single upsert. The suggested name and the
+  email come from the provider's OIDC UserInfo endpoint, called server-side with the caller's token, used only if
+  `sub` matches and `email_verified` is literally `true`; never trust token claims or request fields for them,
+  and a provider that cannot be asked must never fail the request. In the mod, `ProfileSetup` (no Minecraft
+  classes) loads the profile once per sign-in while Online, `MineLedgerScreen` opens `ProfileSetupScreen` once
+  per sign-in when onboarding is incomplete, and Settings has Set Up / Edit Profile. The window has no
+  account-type choice; roles still change only through the operator CLI. Profile data stays in memory (no local
+  file), setup is skippable and never happens offline, and profile code never touches local progress or XP.
+  Do not add classrooms, schools, join codes or a teacher-approval flow without a new request.
 - Server-authoritative progress (Milestone 13B, backend only): authenticated students submit an option ID
   with an `Idempotency-Key`; the server grades, records the attempt, and owns credits, concept completion
   and XP (20 per concept, same rules as Java `ConceptProgressionService`, including concept order). Never
@@ -93,8 +105,8 @@ including in Recharge. It returns to the same exercise state and never awards XP
   Required never shows local content without the explicit Switch to Offline Practice. Offline preference
   makes no network calls. Assignment/journal screens must stay independent of connection state.
   No HTTP on the render thread; apply results on the client thread and drop stale ones; no polling.
-  Local XP is labeled local/practice XP and is never uploaded. Sign-in (13C) and server-graded online
-  assignments (13D) exist; do not add anything beyond them, such as syncing or migrating local progress/XP,
+  Local XP is labeled local/practice XP and is never uploaded. Sign-in (13C), server-graded online
+  assignments (13D) and profile setup (14A) exist; do not add anything beyond them, such as syncing or migrating local progress/XP,
   or AI generation, without a new user request.
 - Do not add LLM grading, a course engine, or multiline journal entries without a new user request.
   Accounting principles remain real accounting.
@@ -134,10 +146,11 @@ literals. Read `CURRICULUM_ARCHITECTURE.md` for schema, references, backend impo
 | Manual acceptance steps and scoring details | `JOURNAL_ASSIGNMENT.md` |
 | Backend setup, API, importer rules (paths relative to repo root) | `backend/README.md`; code in `backend/src/mineledger_api/` (`models`, `curriculum` = Python port of `CurriculumLoader`, `importer`, `grading`, `schemas`, `api`, `cli`); migrations in `backend/migrations/versions/` |
 | Backend auth, roles, user CLI (paths relative to repo root) | `backend/AUTHENTICATION.md`; `backend/src/mineledger_api/auth.py` (`TokenVerifier`, `CurrentUser`/`StudentUser`/`TeacherUser` dependencies, `/users/me`), `users.py` (provisioning, role changes), `models.User`, migration `0002`; tests in `backend/tests/test_auth.py` (loopback fake identity provider, no real provider needed) |
+| Profiles, onboarding, verified email (paths relative to repo root) | `backend/PROFILES.md` (includes the manual test); `backend/src/mineledger_api/profiles.py` (name rules, email rules, upsert), `profile_api.py` (routes), `auth.py` (`UserInfoClient`, `ProviderClaims`), `models.Profile`, migration `0005`; tests in `backend/tests/test_profiles.py`. Mod: `minecraft-mod/src/main/java/com/mineledger/backend/online/` (`ProfileSetup`, `ProfileApi`, `RemoteProfile`), `BackendClient.profile`/`saveProfile`, client `ProfileSetupScreen` and the Account section of `MineLedgerScreen`; tests `ProfileSetupTest`, `ProfileClientTest`. Response contract: `shared/fixtures/api_profile/`, regenerated with `MINELEDGER_WRITE_FIXTURES=1` |
 | Game sign-in, tokens, loopback callback | `backend/AUTHENTICATION.md` (Auth0 setup in section 4, manual test in section 8); `src/main/java/com/mineledger/backend/auth/` (`SignInManager` state machine, `OidcHttpClient`, `LoopbackCallbackServer`, `Pkce`, `IdToken`, `RefreshTokenStore`, `AccountApi`); client `BackendRuntime.account()` and the Account section of Settings in `MineLedgerScreen`; tests in `src/test/java/com/mineledger/backend/auth/` (`SignInFlowTest` runs the whole flow over real HTTP against a stand-in provider) |
 | Online assignments, pending answers, server progress in the game | `ONLINE_ASSIGNMENTS.md` (includes the manual test); `src/main/java/com/mineledger/backend/online/` (`OnlineAssignmentSession`, `PendingSubmission`, `Authorized`, `RemoteProgress`, `ProgressApi`, `ServerProgressView`); `BackendClient.progress`/`submit`; client `OnlineAssignmentScreen`, `BackendRuntime.tokens()`/`progressApi()`; tests in `src/test/java/com/mineledger/backend/online/` (`FakeServer` follows the server's rules; `LiveServerSessionTest` runs against a real server when `MINELEDGER_LIVE_URL`/`MINELEDGER_LIVE_TOKEN` are set) |
 | Java client / submission and progress response contract | `shared/fixtures/api_progress/` (real bodies, volatile fields fixed), kept true by `backend/tests/test_progress_contract.py` and parsed by `OnlineProgressJsonTest`; regenerate with `MINELEDGER_WRITE_FIXTURES=1` |
-| Hosted PostgreSQL (Supabase), TLS, pooling, row-level security | `backend/SUPABASE.md`; `backend/src/mineledger_api/config.py` (`database_problems`, profiles) and `db.py` (`make_engine` builds every engine: timeouts, `verify-full`, session/transaction pooler modes); migration `0004` enables row-level security on every table, and each new table must do the same in its own migration; `cli.py` `check-database`; `backend/docker/supabase/app_role.sql`; tests in `backend/tests/test_database.py` |
+| Hosted PostgreSQL (Supabase), TLS, pooling, row-level security | `backend/SUPABASE.md`; `backend/src/mineledger_api/config.py` (`database_problems`, profiles) and `db.py` (`make_engine` builds every engine: timeouts, `verify-full`, session/transaction pooler modes); migration `0004` enables row-level security on every table, and each new table must do the same in its own migration (as `0005` does); `cli.py` `check-database`; `backend/docker/supabase/app_role.sql`; tests in `backend/tests/test_database.py` |
 | Backend submissions, mastery, XP, Recharge, progress API | `backend/PROGRESS.md`; `backend/src/mineledger_api/progress.py` (rules, transaction, derived state), `progress_api.py` (routes), `models.QuestionAttempt`/`QuestionCredit`/`ConceptCompletion`, migration `0003`; tests in `backend/tests/test_progress.py`; `python -m tests.dev_idp` is a local-only identity provider for manual testing |
 | Connection modes, Settings tab, HTTP client, remote browsing | `BACKEND_MODE.md`; `src/main/java/com/mineledger/backend/` (`BackendConfig` parse/migrate/save, `ConnectionManager` state machine and compatibility check, `BackendClient`, `BackendJson`, `RemoteCurriculum` DTOs, `RemoteCurriculumBrowser`); client `BackendRuntime`, `screen/RemoteCourseBrowser`, connection/Settings code in `MineLedgerScreen`; tests in `src/test/java/com/mineledger/backend/` (`FakeBackend` doubles and a loopback test server, no running backend needed) |
 | Java client / API response contract | `shared/fixtures/api_responses/` (real GET bodies + `manifest.json`), checked by `backend/tests/test_api_contract.py` and parsed by the Java backend tests; regenerate from a running backend after intentional API or curriculum changes |

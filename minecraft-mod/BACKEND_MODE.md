@@ -153,7 +153,9 @@ connection state is Online, and it changes nothing about the modes above:
   merged with server XP or converted into it.
 - Losing the connection does not sign anyone out.
 - The access token is sent to the MineLedger server only on the authenticated requests: `/users/me`,
-  `/progress` and answer submissions. Curriculum requests never carry it.
+  `/users/me/profile`, `/progress` and answer submissions. Curriculum requests never carry it.
+- Profile setup (`../backend/PROFILES.md`) happens only while Online and signed in. It is never
+  required for offline practice, and a profile that cannot be loaded prompts nobody.
 
 Details, Auth0 setup and the manual test: `../backend/AUTHENTICATION.md`. Code:
 `src/main/java/com/mineledger/backend/auth/`.

@@ -67,7 +67,9 @@ def _run_user_command(args: argparse.Namespace) -> int:
 
 # What Supabase's generated Data API runs as. They must never be able to read these.
 DATA_API_ROLES = ("anon", "authenticated")
-PRIVATE_TABLES = ("questions", "answer_options", "users", "question_attempts", "question_credits", "concept_completions")
+PRIVATE_TABLES = (
+    "questions", "answer_options", "users", "user_profiles", "question_attempts", "question_credits", "concept_completions",
+)
 
 
 def _check_database(url: str, settings: Settings) -> int:

@@ -2,7 +2,7 @@
 
 Run from backend/:  python -m tests.dev_idp alex sam
 
-It serves a discovery document and JWKS on 127.0.0.1 (the test suite's `FakeIdentityProvider`), prints
+It serves a discovery document, JWKS and UserInfo on 127.0.0.1 (the test suite's `FakeIdentityProvider`), prints
 the two settings the API needs, and prints one access token per name given. The signing key exists only
 in this process's memory: stop it and every token it issued becomes unverifiable.
 
@@ -30,6 +30,8 @@ def main() -> None:
     print(f"  $env:MINELEDGER_AUTH_ISSUER   = '{provider.issuer}'")
     print(f"  $env:MINELEDGER_AUTH_AUDIENCE = '{AUDIENCE}'\n")
     for subject in args.subjects:
+        # What UserInfo says about each person, so profile onboarding has a name and a verified email to offer.
+        provider.people[subject] = {"name": subject.title(), "email": f"{subject}@example.test", "email_verified": True}
         token = provider.token(subject, exp=int(time.time() + args.hours * 3600))
         print(f"Access token for {subject!r}:\n{token}\n")
     print("Serving until Ctrl+C. Tokens stop working when this stops.")

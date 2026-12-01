@@ -172,6 +172,29 @@ class UserProfile(ApiModel):
     created_at: datetime
 
 
+class Profile(ApiModel):
+    """The caller's own profile. It never carries a user ID or a role; `/users/me` reports those."""
+
+    display_name: str | None = Field(description="What the person chose to be called; null until they save one")
+    verified_email: str | None = Field(
+        description="An address the identity provider itself reports as verified, or null. Never supplied by the client."
+    )
+    onboarding_completed: bool
+    suggested_display_name: str | None = Field(
+        description="Before onboarding only: the identity provider's name for this person, to start from"
+    )
+    updated_at: datetime | None
+
+
+class ProfileUpdate(ApiModel):
+    """Everything a person may say about themselves. There is no ID, role, email or verification field."""
+
+    display_name: str = Field(
+        max_length=200,
+        description="1 to 40 characters after trimming, with at least one letter or number and no control characters",
+    )
+
+
 class AuthConfig(ApiModel):
     """What a client needs to start a sign-in. All of it is public; there is no client secret."""
 

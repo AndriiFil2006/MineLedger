@@ -11,6 +11,7 @@ It does not use the grading endpoint yet.
   `POST /api/v1/questions/{id}/grade`, and (Milestone 13A) authentication with student/teacher roles:
   see [`AUTHENTICATION.md`](AUTHENTICATION.md). Milestone 13B adds authenticated, server-authoritative
   submissions, mastery, XP, Recharge and progress retrieval: see [`PROGRESS.md`](PROGRESS.md).
+  Milestone 14A adds user profiles and first-login onboarding: see [`PROFILES.md`](PROFILES.md).
 - **Used by the Minecraft mod** for sign-in (13C) and for online assignments with server grading and
   progress (13D).
 - **Not in scope yet:** teacher access to student progress, sync of local progress, AI generation.
@@ -63,8 +64,8 @@ $env:MINELEDGER_DATABASE_URL = 'postgresql+psycopg://user:pass@host:5432/mineled
 ### 3. Apply migrations
 
 ```powershell
-alembic upgrade head                  # creates the curriculum, users and progress tables
-alembic current                       # shows 0004 (head)
+alembic upgrade head                  # creates the curriculum, users, progress and profile tables
+alembic current                       # shows 0005 (head)
 alembic check                         # "No new upgrade operations detected." = models match migrations
 ```
 
@@ -137,6 +138,7 @@ The Java side of the grading parity check runs in the Minecraft build (`./gradle
 | `GET /api/v1/assignments/{id}/questions` | Multiple-choice questions in concept order, with options as `{id, text}`; `[]` for Coming Soon. Also `curriculum_revision`, which a submission can send back as `X-Curriculum-Revision` |
 | `GET /api/v1/auth/config` | Public: `{enabled, issuer, audience, client_id}`, what the game needs to start a sign-in |
 | `GET /api/v1/users/me` | The signed-in caller's `{id, role, created_at}`. Needs a bearer access token |
+| `GET /api/v1/users/me/profile`, `PUT /api/v1/users/me/profile` | The caller's own profile: display name, provider-verified email, onboarding status. `PUT` takes `{"display_name": "..."}` and nothing else. See `PROFILES.md` |
 | `GET /api/v1/auth/student-check`, `GET /api/v1/auth/teacher-check` | The same body, for that role only (403 otherwise) |
 | `POST /api/v1/questions/{id}/submissions`, `.../recharge-submissions` | Authenticated student submission (header `Idempotency-Key`): graded, recorded, and for official submissions rewarded. See `PROGRESS.md` |
 | `GET /api/v1/progress`, `/progress/assignments/{id}`, `/progress/attempts` | The signed-in student's XP, mastery and attempt history |

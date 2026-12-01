@@ -13,6 +13,8 @@ import com.mineledger.backend.auth.OidcHttpClient;
 import com.mineledger.backend.auth.RefreshTokenStore;
 import com.mineledger.backend.auth.SignInManager;
 import com.mineledger.backend.online.PendingSubmission;
+import com.mineledger.backend.online.ProfileApi;
+import com.mineledger.backend.online.ProfileSetup;
 import com.mineledger.backend.online.ProgressApi;
 import com.mineledger.backend.online.ServerProgressView;
 import com.mineledger.backend.online.TokenSource;
@@ -34,6 +36,7 @@ public final class BackendRuntime {
     private static TokenSource tokens;
     private static PendingSubmission.Store pendingSubmissions;
     private static ServerProgressView serverProgress;
+    private static ProfileSetup profile;
 
     static void initialize(Path gameDirectory) {
         BackendConfig.Loaded loaded = BackendConfig.load(gameDirectory);
@@ -68,6 +71,7 @@ public final class BackendRuntime {
         };
         pendingSubmissions = PendingSubmission.Store.files(gameDirectory);
         serverProgress = new ServerProgressView(BackendRuntime::progressApi, connection::api, tokens, minecraft::execute);
+        profile = new ProfileSetup(BackendRuntime::profileApi, tokens, minecraft::execute);
         MineLedger.LOGGER.info("MineLedger connection preference: {} (server {})", config.mode().key(), config.baseUrl());
     }
 
@@ -96,6 +100,14 @@ public final class BackendRuntime {
 
     /** The signed-in student's official progress for the Progress tab. */
     public static ServerProgressView serverProgress() { return serverProgress; }
+
+    /** The signed-in person's profile and first-login setup. Held in memory only; asked of the server after each sign-in. */
+    public static ProfileSetup profile() { return profile; }
+
+    private static ProfileApi profileApi() {
+        connection.api();
+        return client;
+    }
 
     /** Present when the config file was invalid at startup and default settings are in effect. */
     public static Optional<String> configProblem() { return configProblem; }

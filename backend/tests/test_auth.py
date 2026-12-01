@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mineledger_api import auth, cli
-from mineledger_api.auth import TokenVerifier, get_token_verifier
+from mineledger_api.auth import TokenVerifier, UserInfoClient, get_token_verifier, get_userinfo_client
 from mineledger_api.models import User
 from mineledger_api.users import UserNotFound, get_or_create_user, set_active, set_role
 
@@ -49,6 +49,11 @@ class FakeIdentityProvider:
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.discovery_issuer: str | None = None
+        # UserInfo: what the provider says about each subject, and ways to make it misbehave.
+        self.people: dict[str, dict] = {}
+        self.userinfo_status = 200
+        self.userinfo_subject: str | None = None
+        self.userinfo_requests = 0
         provider = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,7 +61,23 @@ class FakeIdentityProvider:
                 if self.path == "/jwks.json":
                     body = provider.jwks()
                 elif self.path == "/.well-known/openid-configuration":
-                    body = {"issuer": provider.discovery_issuer or provider.issuer, "jwks_uri": provider.jwks_url}
+                    body = {
+                        "issuer": provider.discovery_issuer or provider.issuer,
+                        "jwks_uri": provider.jwks_url,
+                        "userinfo_endpoint": f"{provider.issuer}/userinfo",
+                    }
+                elif self.path == "/userinfo":
+                    provider.userinfo_requests += 1
+                    try:  # like a real provider, answer only for a token this provider signed
+                        token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                        subject = jwt.decode(token, provider.key.public_key(), algorithms=["RS256"], audience=AUDIENCE)["sub"]
+                    except jwt.InvalidTokenError:
+                        self.send_error(401)
+                        return
+                    if provider.userinfo_status != 200:
+                        self.send_error(provider.userinfo_status)
+                        return
+                    body = {**provider.people.get(subject, {}), "sub": provider.userinfo_subject or subject}
                 else:
                     self.send_error(404)
                     return
@@ -93,6 +114,9 @@ class FakeIdentityProvider:
         headers = {"kid": kid} if kid else {}
         return jwt.encode(self.claims(subject, **overrides), key or self.key, algorithm="RS256", headers=headers)
 
+    def userinfo_client(self, **overrides) -> UserInfoClient:
+        return UserInfoClient(**{"issuer": self.issuer, "timeout": 2, **overrides})
+
     def verifier(self, **overrides) -> TokenVerifier:
         return TokenVerifier(**{"issuer": self.issuer, "audience": AUDIENCE, "jwks_url": self.jwks_url, **overrides})
 
@@ -109,6 +133,9 @@ def idp() -> Iterator[FakeIdentityProvider]:
 def api(client, idp):
     """The app with authentication configured against the fake provider, and curriculum imported."""
     client.app.dependency_overrides[get_token_verifier] = lambda: idp.verifier()
+    client.app.dependency_overrides[get_userinfo_client] = lambda: idp.userinfo_client()
+    idp.people.clear()
+    idp.userinfo_status, idp.userinfo_subject, idp.userinfo_requests = 200, None, 0
     return client
 
 
@@ -460,9 +487,14 @@ def test_the_api_surface_has_no_role_management(api):
     schema = api.get("/openapi.json").json()
     for path, operations in schema["paths"].items():
         if path.startswith(("/api/v1/users", "/api/v1/auth")):
-            assert set(operations) == {"get"}, path
-            assert "parameters" not in operations["get"], path
-    assert set(schema["components"]["schemas"]["UserProfile"]["properties"]) == {"id", "role", "created_at"}
+            # The one write is a user's own profile, and all it can carry is a display name (14A).
+            assert set(operations) == ({"get", "put"} if path == "/api/v1/users/me/profile" else {"get"}), path
+            assert not any("parameters" in operation for operation in operations.values()), path
+    components = schema["components"]["schemas"]
+    assert set(components["UserProfile"]["properties"]) == {"id", "role", "created_at"}
+    assert set(components["ProfileUpdate"]["properties"]) == {"display_name"}
+    assert components["ProfileUpdate"]["additionalProperties"] is False
+    assert not {"id", "user_id", "role", "issuer", "subject"} & set(components["Profile"]["properties"])
     assert not any("role" in path or "admin" in path for path in schema["paths"])
 
 

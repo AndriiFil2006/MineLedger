@@ -12,6 +12,7 @@ import com.mineledger.backend.ConnectionManager.State;
 import com.mineledger.backend.RemoteCurriculumBrowser;
 import com.mineledger.backend.auth.SignInManager;
 import com.mineledger.backend.auth.AccountApi;
+import com.mineledger.backend.online.ProfileSetup;
 import com.mineledger.backend.online.ServerProgressView;
 import net.minecraft.client.Minecraft;
 import com.mineledger.accounting.mastery.LearningSession;
@@ -53,6 +54,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     private final ConnectionManager connection = BackendRuntime.connection();
     private final SignInManager account = BackendRuntime.account();
     private final ServerProgressView serverProgress = BackendRuntime.serverProgress();
+    private final ProfileSetup profile = BackendRuntime.profile();
     /** Exists only while backend content is shown; local practice never goes through it. */
     private RemoteCurriculumBrowser remote;
     private boolean building;
@@ -69,12 +71,30 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         super(Component.translatable("screen.mineledger.title"));
         this.desktop = desktop;
         connection.appOpened();
+        profile.forgetFailure(); // Opening the app is a fresh chance to load a profile that could not be loaded before.
         accountOpened();
     }
 
     /** Sign-in needs the server, so a remembered sign-in is renewed only once the server is known to be usable. */
     private void accountOpened() {
         if (connection.state() == State.ONLINE && !connection.checking()) account.appOpened();
+        syncProfile();
+    }
+
+    /**
+     * The profile belongs to whoever is signed in, and is asked for only while the server is usable. Without
+     * the server nothing is asked and nobody is prompted, so offline practice is exactly as it was.
+     */
+    private void syncProfile() {
+        if (account.state() != SignInManager.State.SIGNED_IN) profile.clear();
+        else if (connection.state() == State.ONLINE && !connection.checking()) profile.open();
+    }
+
+    /** First-login setup: shown once per sign-in, over this window, when the server says it is still to do. */
+    private void promptForProfile() {
+        if (building || client.gui.screen() != this || !signedInOnline() || !profile.shouldPrompt()) return;
+        profile.prompted();
+        client.gui.setScreen(new ProfileSetupScreen(this));
     }
 
     /** Connection and backend results arrive on the client thread; only the screen currently shown is rebuilt. */
@@ -116,6 +136,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     private final Runnable connectionListener = this::connectionChanged;
     private final Runnable accountListener = this::accountChanged;
     private final Runnable serverProgressListener = this::refresh;
+    private final Runnable profileListener = this::refresh;
 
     /** Whether official server progress can be shown or earned right now: online, and signed in. */
     private boolean signedInOnline() {
@@ -125,6 +146,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     private void accountChanged() {
         if (!signedInOnline()) serverProgress.clear(); // Never leave one student's progress on screen for the next.
         else if (selected == Section.PROGRESS && serverProgress.state() == ServerProgressView.State.EMPTY) serverProgress.refresh();
+        syncProfile();
         refresh();
     }
 
@@ -133,6 +155,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         connection.removeListener(connectionListener);
         account.removeListener(accountListener);
         serverProgress.removeListener(serverProgressListener);
+        profile.removeListener(profileListener);
         if (remote != null) remote.close(); // Late responses must not touch a screen that is gone.
         super.removed();
     }
@@ -144,6 +167,8 @@ public final class MineLedgerScreen extends ScaledAppScreen {
             connection.addListener(connectionListener);
             account.addListener(accountListener);
             serverProgress.addListener(serverProgressListener);
+            profile.addListener(profileListener);
+            syncProfile();
             syncRemote();
             build();
         } finally {
@@ -161,6 +186,7 @@ public final class MineLedgerScreen extends ScaledAppScreen {
     public void tick() {
         super.tick();
         OnlineAssignmentScreen.tickPending();
+        promptForProfile();
         if (!loadingNoticeShown && loadingNoticeDue()) rebuildWidgets();
     }
 
@@ -368,8 +394,10 @@ public final class MineLedgerScreen extends ScaledAppScreen {
             case FINISHING -> "Account: Signing in. Checking with the MineLedger server...";
             case RESTORING -> "Account: Restoring your sign-in...";
             case SIGNED_IN -> account.account().map(signedIn -> "Account: Signed in as "
-                    + signedIn.displayName().orElse("user " + signedIn.user().id().substring(0, 8))
+                    + profile.profile().flatMap(saved -> saved.displayName()).or(signedIn::displayName)
+                            .orElse("user " + signedIn.user().id().substring(0, 8))
                     + "\nRole: " + signedIn.user().role().label() + "\nAccount ID: " + signedIn.user().id()
+                    + "\n" + profileLine()
                     + "\nYour account is separate from offline practice. Local XP is never added to it.").orElse("Account");
         };
         AssignmentRows.text(body, width, font, status);
@@ -378,8 +406,20 @@ public final class MineLedgerScreen extends ScaledAppScreen {
         switch (account.state()) {
             case SIGNED_OUT -> body.addChild(Button.builder(Component.literal("Sign In"), button -> account.signIn())
                     .size(150, 20).build()).active = online;
-            case SIGNED_IN -> body.addChild(Button.builder(Component.literal("Sign Out"), button -> account.signOut())
-                    .size(150, 20).build());
+            case SIGNED_IN -> {
+                LinearLayout row = body.addChild(LinearLayout.horizontal().spacing(6));
+                row.addChild(Button.builder(Component.literal("Sign Out"), button -> account.signOut()).size(150, 20).build());
+                switch (profile.state()) {
+                    case NEEDS_SETUP, READY -> row.addChild(Button.builder(Component.literal(
+                            profile.state() == ProfileSetup.State.READY ? "Edit Profile" : "Set Up Profile"),
+                            button -> client.gui.setScreen(new ProfileSetupScreen(this))).size(150, 20).build()).active = online;
+                    case UNAVAILABLE -> row.addChild(Button.builder(Component.literal("Retry Profile"), button -> {
+                        profile.retry();
+                        rebuildWidgets();
+                    }).size(150, 20).build()).active = online;
+                    case EMPTY, LOADING -> { }
+                }
+            }
             default -> {
                 LinearLayout row = body.addChild(LinearLayout.horizontal().spacing(6));
                 row.addChild(Button.builder(Component.literal("Cancel Sign-In"), button -> account.cancel()).size(150, 20).build());
@@ -387,6 +427,18 @@ public final class MineLedgerScreen extends ScaledAppScreen {
                         button -> client.keyboardHandler.setClipboard(url.toString())).size(150, 20).build()));
             }
         }
+    }
+
+    /** The server-held profile in one line. It is display only: the role above is the server's, not a choice made here. */
+    private String profileLine() {
+        return switch (profile.state()) {
+            case EMPTY -> "Profile: available when the MineLedger server is online.";
+            case LOADING -> "Profile: loading...";
+            case NEEDS_SETUP -> "Profile: not set up yet.";
+            case READY -> profile.profile().map(saved -> "Profile: " + saved.displayName().orElse("")
+                    + saved.verifiedEmail().map(email -> "  ·  " + email + " (verified)").orElse("")).orElse("Profile");
+            case UNAVAILABLE -> profile.problem().orElse("Your profile could not be loaded.");
+        };
     }
 
     private void choice(LinearLayout row, Mode mode, String label) {

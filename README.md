@@ -70,12 +70,15 @@ the concept bars above, and the student's server XP in the corner.
   restart.
 - **Online Recharge**, graded by the server and never rewarded.
 - **Student and teacher roles**, stored on the server and changed only by an operator.
+- **First-login profile setup.** After signing in, a student or teacher chooses a display name. The
+  server stores it with an email address only when the sign-in service reports one as verified. The
+  account type is never chosen in the game, and existing progress is untouched.
 - **PostgreSQL persistence**, either a local Docker database or a hosted Supabase project, with
   row-level security closing the tables to everything except the backend.
 
 ### Not built yet
 
-The remaining seven assignments, onboarding, classrooms, the teacher portal, analytics and AI-assisted
+The remaining seven assignments, classrooms, the teacher portal, analytics and AI-assisted
 question generation. See the [Roadmap](#roadmap).
 
 ## Architecture
@@ -257,15 +260,15 @@ MineLedger/
 │   │   ├── progress/               Local save files
 │   │   ├── backend/                HTTP client and connection state
 │   │   │   ├── auth/               Browser sign-in (OAuth 2.0 with PKCE)
-│   │   │   └── online/             Server-graded assignments, pending answers
+│   │   │   └── online/             Server-graded assignments, pending answers, profile setup
 │   │   └── block/                  The MineLedger Computer block
 │   ├── src/client/                 Every screen and widget (MineOS, assignment windows)
 │   ├── src/main/resources/data/mineledger/curriculum/accounting_101.json
 │   │                               The single source of course content
 │   └── src/test/                   JUnit tests
 ├── backend/                        FastAPI service
-│   ├── src/mineledger_api/         API, grading, progress, auth, importer, CLI
-│   ├── migrations/versions/        Alembic migrations 0001 to 0004
+│   ├── src/mineledger_api/         API, grading, progress, auth, profiles, importer, CLI
+│   ├── migrations/versions/        Alembic migrations 0001 to 0005
 │   ├── docker/                     Local database init script; optional Supabase role script
 │   ├── tests/                      pytest suite
 │   └── docker-compose.yml          Local PostgreSQL
@@ -286,6 +289,7 @@ lives under `src/client`.
 | --- | --- |
 | Backend setup, API reference, importer | [`backend/README.md`](backend/README.md) |
 | Sign-in, roles, Auth0 setup, deployment modes | [`backend/AUTHENTICATION.md`](backend/AUTHENTICATION.md) |
+| Profiles, first-login onboarding, privacy | [`backend/PROFILES.md`](backend/PROFILES.md) |
 | Server grading, mastery, XP, idempotency | [`backend/PROGRESS.md`](backend/PROGRESS.md) |
 | Supabase setup, TLS, backups, later deployment | [`backend/SUPABASE.md`](backend/SUPABASE.md) |
 | Connection modes and offline fallback | [`minecraft-mod/BACKEND_MODE.md`](minecraft-mod/BACKEND_MODE.md) |
@@ -332,8 +336,11 @@ Editing the curriculum JSON or anything in `shared/fixtures/` affects both suite
   endpoint and refuses to start without verified TLS and sign-in configured.
 - **No attempt limit.** A student can find a correct answer by trying each option; every attempt is
   recorded, but nothing acts on it yet.
-- **No classes or teacher views.** Teacher accounts exist, but there is nothing for a teacher to do
-  with one yet. Roles are granted from the command line.
+- **No classes or teacher views.** Teacher accounts exist and can set up a profile, but there is
+  nothing else for a teacher to do with one yet. Roles are granted from the command line; there is no
+  way to request the teacher role from the game.
+- **Profile setup can be skipped**, and has not yet been clicked through against a live Auth0 tenant.
+  See `backend/PROFILES.md`, sections 7 and 9.
 - **Anyone the identity provider admits becomes a student.** Restrict sign-up in Auth0 if that matters.
 - **The remembered sign-in is a plain file** (`mineledger/session.json`) on the player's computer. On a
   shared computer, press Sign Out.
@@ -348,8 +355,7 @@ Each of the detailed documents above has its own, fuller list.
 
 All of the following are planned and **not yet implemented**:
 
-- [ ] First-login onboarding that asks whether you are a student or a teacher
-- [ ] Student profiles
+- [ ] A way to request the teacher role, reviewed by an administrator
 - [ ] Schools and classrooms
 - [ ] A teacher administration portal on the web
 - [ ] Assignment publishing and management
